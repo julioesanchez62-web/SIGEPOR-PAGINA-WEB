@@ -5,7 +5,6 @@ const passport = require('./config/passport');
 const indexRoutes = require('./routes');
 const errorMiddleware = require('./middlewares/error.middleware');
 const { sessionSecret, corsOrigin } = require('./config/env');
-const { ensureDatabaseReady } = require('./config/mysql');
 
 const app = express();
 
@@ -60,7 +59,7 @@ app.use(session({
   secret: sessionSecret,
   resave: false,
   saveUninitialized: false,
-  cookie: { 
+  cookie: {
     secure: process.env.NODE_ENV === 'production',
     sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax'
   }
@@ -72,16 +71,6 @@ app.use(passport.session());
 // 5. Rutas de salud y rutas principales de la aplicación
 app.get(['/health', '/api/health'], (req, res) => {
   res.status(200).json({ status: 'ok', message: 'SIGEPOR backend is running' });
-});
-
-// Garantizar esquema MySQL/TiDB listo en entornos Serverless antes de procesar rutas de API
-app.use(async (req, res, next) => {
-  try {
-    await ensureDatabaseReady();
-    next();
-  } catch (err) {
-    next(err);
-  }
 });
 
 app.use('/api', indexRoutes);
@@ -96,7 +85,5 @@ app.use((req, res, next) => {
 
 // 7. Middleware de errores centralizado (SIEMPRE AL FINAL)
 app.use(errorMiddleware);
-
-
 
 module.exports = app;
