@@ -5,6 +5,7 @@ const passport = require('./config/passport');
 const indexRoutes = require('./routes');
 const errorMiddleware = require('./middlewares/error.middleware');
 const { sessionSecret, corsOrigin } = require('./config/env');
+const { ensureDatabaseReady } = require('./config/mysql');
 
 const app = express();
 
@@ -72,6 +73,17 @@ app.use(passport.session());
 app.get(['/health', '/api/health'], (req, res) => {
   res.status(200).json({ status: 'ok', message: 'SIGEPOR backend is running' });
 });
+
+// Garantizar esquema MySQL/TiDB listo en entornos Serverless antes de procesar rutas de API
+app.use(async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.use('/api', indexRoutes);
 app.use('/', indexRoutes);
 

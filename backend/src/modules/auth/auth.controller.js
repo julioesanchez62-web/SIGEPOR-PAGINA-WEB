@@ -42,9 +42,9 @@ async function login(req, res) {
     
     // Si el error viene del servicio con un código de estado (como el 401)
     const statusCode = error.statusCode || 500;
-    const mensaje = statusCode === 401 ? 'Correo o contraseña incorrectos' : 'Error interno del servidor';
+    const mensaje = statusCode === 401 ? 'Correo o contraseña incorrectos' : (error.message || 'Error interno del servidor');
     
-    return res.status(statusCode).json({ mensaje });
+    return res.status(statusCode).json({ status: statusCode >= 500 ? 'error' : 'fail', mensaje, message: mensaje, ...(statusCode >= 500 && error.code ? { code: error.code } : {}) });
   }
 }
 

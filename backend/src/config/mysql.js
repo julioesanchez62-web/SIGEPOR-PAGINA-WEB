@@ -45,9 +45,9 @@ async function ensureColumn(table, column, typeDef) {
 /**
  * Renombrar columna si el nombre antiguo existe (Normalización automática)
  */
-async function renameColumnIfOldExists(table, oldCol, newCol, typeDef) {
+async function renameColumnIfOldExists(conn, table, oldCol, newCol, typeDef) {
   try {
-    const [cols] = await pool.execute(`
+    const [cols] = await conn.execute(`
       SELECT COLUMN_NAME 
       FROM INFORMATION_SCHEMA.COLUMNS 
       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?
@@ -55,7 +55,7 @@ async function renameColumnIfOldExists(table, oldCol, newCol, typeDef) {
 
     if (cols && cols.length > 0) {
       console.log(`🔧 Normalizando esquema: renombrando '${oldCol}' a '${newCol}' en '${table}'...`);
-      await pool.execute(`ALTER TABLE \`${table}\` CHANGE \`${oldCol}\` \`${newCol}\` ${typeDef}`);
+      await conn.execute(`ALTER TABLE \`${table}\` CHANGE \`${oldCol}\` \`${newCol}\` ${typeDef}`);
     }
   } catch (err) {
     console.warn(`⚠️ Aviso al renombrar columna ${oldCol} en ${table}:`, err.message);
@@ -66,8 +66,9 @@ async function renameColumnIfOldExists(table, oldCol, newCol, typeDef) {
  * Conectar y validar MySQL (Fail Fast con Migración Automática de Esquema)
  */
 async function connectMySQL() {
+  const conn = await pool.getConnection();
   try {
-    const [rows] = await pool.execute('SELECT 1 AS ok');
+    const [rows] = await conn.execute('SELECT 1 AS ok');
 
     if (!rows || rows.length === 0 || rows[0].ok !== 1) {
       throw new Error('MySQL health check failed');
@@ -76,12 +77,20 @@ async function connectMySQL() {
     console.log('✓ MySQL connected successfully');
 
     // 1. Roles
-    await pool.execute(`
+    await conn.execute(`
       CREATE TABLE IF NOT EXISTS roles (
         id_rol INT NOT NULL AUTO_INCREMENT,
         nombre_rol VARCHAR(100) NOT NULL,
         PRIMARY KEY (id_rol)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    await conn.execute(`
+      INSERT IGNORE INTO roles (id_rol, nombre_rol) VALUES
+      (1, 'Administrador'),
+      (2, 'Empleado'),
+      (3, 'Veterinario'),
+      (4, 'Cliente');
     `);
 
     // 2. Usuarios
@@ -227,10 +236,15 @@ async function connectMySQL() {
     `);
 
     // 12. AUTO-MIGRACIÓN DE NORMALIZACIÓN: Renombrar 'id' a 'id_*' si aún tiene el formato previo
-    await renameColumnIfOldExists('usuarios', 'id', 'id_usuario', 'INT AUTO_INCREMENT');
-    await renameColumnIfOldExists('corrales', 'id', 'id_corral', 'INT AUTO_INCREMENT');
-    await renameColumnIfOldExists('porcinos', 'id', 'id_porcino', 'INT AUTO_INCREMENT');
-    await renameColumnIfOldExists('veterinarios', 'id', 'id_veterinario', 'INT AUTO_INCREMENT');
+    try {
+      await conn.execute('SET FOREIGN_KEY_CHECKS = 0');
+      await renameColumnIfOldExists(conn, 'usuarios', 'id', 'id_usuario', 'INT NOT NULL AUTO_INCREMENT');
+      await renameColumnIfOldExists(conn, 'corrales', 'id', 'id_corral', 'INT NOT NULL AUTO_INCREMENT');
+      await renameColumnIfOldExists(conn, 'porcinos', 'id', 'id_porcino', 'INT NOT NULL AUTO_INCREMENT');
+      await renameColumnIfOldExists(conn, 'veterinarios', 'id', 'id_veterinario', 'INT NOT NULL AUTO_INCREMENT');
+    } finally {
+      await conn.execute('SET FOREIGN_KEY_CHECKS = 1').catch(() => {});
+    }
 
     // 13. AUTO-MIGRACIÓN DE CLAVES FORÁNEAS Y CAMPOS REQUERIDOS
     await ensureColumn('veterinarios', 'id_usuario', 'INT NULL');
@@ -273,10 +287,47 @@ async function connectMySQL() {
   } catch (error) {
     console.error('✗ MySQL connection failed:', error.message);
     throw error;
+  } finally {
+    conn.release();
   }
+}
+
+let dbReady = false;
+let dbInitPromise = null;
+
+/**
+ * Inicialización perezosa e idempotente para entornos Serverless (Vercel).
+ * Valida conexión y normalización de esquema una sola vez por instancia caliente.
+ */
+async function ensureDatabaseReady() {
+  if (dbReady) return true;
+  if (!dbInitPromise) {
+    dbInitPromise = (async () => {
+      try {
+        await pool.execute('SELECT id_usuario FROM usuarios LIMIT 1');
+        await pool.execute('SELECT id_porcino FROM porcinos LIMIT 1');
+        await pool.execute('SELECT id_veterinario FROM veterinarios LIMIT 1');
+        await pool.execute('SELECT id_corral FROM corrales LIMIT 1');
+        dbReady = true;
+        return true;
+      } catch (err) {
+        if (err.code === 'ER_NO_SUCH_TABLE' || err.code === 'ER_BAD_FIELD_ERROR') {
+          await connectMySQL();
+          dbReady = true;
+          return true;
+        }
+        throw err;
+      }
+    })().catch((err) => {
+      dbInitPromise = null;
+      throw err;
+    });
+  }
+  return dbInitPromise;
 }
 
 module.exports = {
   pool,
-  connectMySQL
+  connectMySQL,
+  ensureDatabaseReady
 };

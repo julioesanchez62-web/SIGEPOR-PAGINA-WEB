@@ -20,17 +20,19 @@ async function login(email, contraseña) {
   }
 
   const contrasenaBD = usuario.contraseña || usuario.contrasena || usuario.password;
+  const contrasenaStr = contrasenaBD !== undefined && contrasenaBD !== null ? String(contrasenaBD) : '';
+  const userId = usuario.id_usuario ?? usuario.id;
 
   // Verificación con Bcrypt y Auto-Migración de contraseñas en texto plano
   let passwordMatch = false;
-  if (contrasenaBD && (contrasenaBD.startsWith('$2a$') || contrasenaBD.startsWith('$2b$'))) {
-    passwordMatch = await bcrypt.compare(contraseña, contrasenaBD);
-  } else if (contrasenaBD && contrasenaBD === contraseña) {
+  if (contrasenaStr && (contrasenaStr.startsWith('$2a$') || contrasenaStr.startsWith('$2b$'))) {
+    passwordMatch = await bcrypt.compare(contraseña, contrasenaStr);
+  } else if (contrasenaStr && contrasenaStr === contraseña) {
     // Si la contraseña en la BD estaba en texto plano, permitir acceso y cifrarla inmediatamente
     passwordMatch = true;
     try {
       const hashed = await bcrypt.hash(contraseña, 10);
-      await authRepository.updatePassword(usuario.id_usuario || usuario.id, hashed);
+      await authRepository.updatePassword(userId, hashed);
     } catch (e) {
       console.warn('⚠️ No se pudo auto-encriptar contraseña heredada:', e.message);
     }
@@ -46,7 +48,7 @@ async function login(email, contraseña) {
 
   // Generar Token JWT
   const tokenPayload = {
-    id: usuario.id,
+    id: userId,
     nombre: usuario.nombre,
     email: usuario.email || usuario.correo,
     idRol: usuario.idRol || 2,

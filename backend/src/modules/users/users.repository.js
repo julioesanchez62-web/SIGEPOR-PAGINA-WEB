@@ -54,7 +54,7 @@ async function getAllUsers() {
               u.idRol, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre, 
               u.telefono, u.fecha_registro, u.activo 
        FROM usuarios u
-       LEFT JOIN roles r ON u.idRol = r.idRol
+       LEFT JOIN roles r ON u.idRol = r.id_rol
        ORDER BY u.id_usuario DESC`
     );
     return rows;
@@ -76,7 +76,7 @@ async function getUserById(id) {
               u.idRol, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre, 
               u.telefono, u.fecha_registro, u.activo 
        FROM usuarios u
-       LEFT JOIN roles r ON u.idRol = r.idRol
+       LEFT JOIN roles r ON u.idRol = r.id_rol
        WHERE u.id_usuario = ? LIMIT 1`,
       [id]
     );
