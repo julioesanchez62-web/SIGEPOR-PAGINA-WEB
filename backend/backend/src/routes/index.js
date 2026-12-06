@@ -160,5 +160,7 @@ router.post('/sync', async (req, res) => {
   }
 });
 
+const app = require('../backend/src/app');
+module.exports = app;
 
 module.exports = router;
