@@ -27,12 +27,13 @@ router.post(['/api/recuperar-password', '/recuperar-password'], authController.r
    ========================================================================== */
 
 // --- ENDPOINT PÚBLICO / SELECTORES PARA SELECTS DESPLEGABLES ---
-const { pool } = require('../config/mysql');
+const { pool, getPrimaryKeyColumn } = require('../config/mysql');
 
 router.get(['/api/porcinos_lista', '/porcinos_lista'], async (req, res, next) => {
   try {
+    const porcinoPk = (await getPrimaryKeyColumn(pool, 'porcinos', ['id_porcino', 'id'])) || 'id_porcino';
     const [rows] = await pool.query(
-      'SELECT id_porcino, id_porcino AS id, identificacion, raza, estado_salud FROM porcinos ORDER BY identificacion ASC'
+      `SELECT \`${porcinoPk}\` AS id_porcino, \`${porcinoPk}\` AS id, identificacion, raza, estado_salud FROM porcinos ORDER BY identificacion ASC`
     );
     res.json(rows);
   } catch (error) {
@@ -46,9 +47,10 @@ const { verifyToken } = require('../middlewares/auth.middleware');
 // Endpoint para lista de veterinarios (usado en selects como logs_actividad y porcinos)
 router.get(['/api/veterinarios_lista', '/veterinarios_lista'], verifyToken, async (req, res, next) => {
   try {
-    // 1. Consultar tabla veterinarios
+    // 1. Consultar tabla veterinarios detectando PK real (id_veterinario o id)
+    const vetPk = (await getPrimaryKeyColumn(pool, 'veterinarios', ['id_veterinario', 'id'])) || 'id_veterinario';
     const [vets] = await pool.query(
-      'SELECT id_veterinario, id_veterinario AS id, id_usuario, nombre, email, usuario FROM veterinarios WHERE activo = 1 ORDER BY nombre ASC'
+      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, nombre, email, usuario FROM veterinarios WHERE activo = 1 ORDER BY nombre ASC`
     );
 
     if (vets && vets.length > 0) {
@@ -56,8 +58,9 @@ router.get(['/api/veterinarios_lista', '/veterinarios_lista'], verifyToken, asyn
     }
 
     // 2. Si no hay registros en la tabla veterinarios, consultar usuarios con rol Veterinario (idRol = 3)
+    const userPk = (await getPrimaryKeyColumn(pool, 'usuarios', ['id_usuario', 'id'])) || 'id_usuario';
     const [userVets] = await pool.query(
-      'SELECT id_usuario, id_usuario AS id, id_usuario AS id_veterinario, nombre, email, usuario FROM usuarios WHERE idRol = 3 AND activo = 1 ORDER BY nombre ASC'
+      `SELECT \`${userPk}\` AS id_usuario, \`${userPk}\` AS id, \`${userPk}\` AS id_veterinario, nombre, email, usuario FROM usuarios WHERE idRol = 3 AND activo = 1 ORDER BY nombre ASC`
     );
 
     return res.json(userVets || []);
@@ -166,7 +169,6 @@ router.post('/sync', async (req, res) => {
  */
 router.get('/reportes/exportar', async (req, res) => {
   try {
-    // Datos productivos estructurados simulados requeridos por tu matriz
     const datosHato = {
       porcinos: [
         { id: 1, identificacion: 'RFID-1024', peso: 115.5, estado_salud: 'saludable' }
@@ -179,10 +181,9 @@ router.get('/reportes/exportar', async (req, res) => {
       ]
     };
 
-    // Forzamos las cabeceras HTTP de descarga de archivos adjuntos
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', 'attachment; filename=reporte_hato_sigepor.json');
-    
+
     return res.status(200).json(datosHato);
   } catch (error) {
     return res.status(500).json({ status: 'error', message: 'Error al generar el reporte.' });

@@ -1,4 +1,54 @@
-const { pool } = require('../../config/mysql');
+const { pool, getPrimaryKeyColumn, getTableColumns } = require('../../config/mysql');
+
+let cachedUserSchema = null;
+
+async function getUserSchema() {
+  if (cachedUserSchema) return cachedUserSchema;
+
+  const userCols = (await getTableColumns(pool, 'usuarios').catch(() => [])).map((c) => c.COLUMN_NAME);
+  const idCol = userCols.includes('id_usuario')
+    ? 'id_usuario'
+    : userCols.includes('id')
+      ? 'id'
+      : (await getPrimaryKeyColumn(pool, 'usuarios', ['id_usuario', 'id'])) || 'id_usuario';
+
+  const passCol = userCols.includes('contraseña')
+    ? 'contraseña'
+    : userCols.includes('password')
+      ? 'password'
+      : 'contraseña';
+
+  const rolePk = (await getPrimaryKeyColumn(pool, 'roles', ['id_rol', 'id'])) || 'id_rol';
+
+  cachedUserSchema = { idCol, passCol, rolePk };
+  return cachedUserSchema;
+}
+
+function normalizeUserRow(row, includePassword = false) {
+  if (!row) return null;
+  const normalizedId = row.id_usuario ?? row.id;
+  const normalizedPass = row.contraseña ?? row.contrasena ?? row.password;
+  const base = {
+    id_usuario: normalizedId,
+    id: normalizedId,
+    nombre: row.nombre,
+    correo: row.email || row.correo,
+    email: row.email || row.correo,
+    usuario: row.usuario,
+    idRol: row.idRol,
+    rol_nombre: row.rol_nombre || 'Cliente',
+    telefono: row.telefono || null,
+    fecha_registro: row.fecha_registro,
+    activo: row.activo
+  };
+
+  if (includePassword) {
+    base.contraseña = normalizedPass;
+    base.password = normalizedPass;
+  }
+
+  return base;
+}
 
 /**
  * Buscar usuario por correo o nombre de usuario
@@ -7,37 +57,36 @@ async function findByEmailOrUsername(email, usuario) {
   try {
     const emailSeguro = email !== undefined && email !== null ? email : null;
     const usuarioSeguro = usuario !== undefined && usuario !== null ? usuario : null;
+    const { rolePk } = await getUserSchema();
 
     const [rows] = await pool.execute(
-      `SELECT u.id_usuario, u.id_usuario AS id, u.nombre, u.email, u.email AS correo, 
-              u.usuario, u.contraseña, u.idRol, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre, 
-              u.telefono, u.fecha_registro, u.activo 
+      `SELECT u.*, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre
        FROM usuarios u
-       LEFT JOIN roles r ON u.idRol = r.id_rol
+       LEFT JOIN roles r ON u.idRol = r.\`${rolePk}\`
        WHERE u.email = ? OR u.usuario = ? LIMIT 1`,
       [emailSeguro, usuarioSeguro]
     );
-    return rows[0] || null;
+    return normalizeUserRow(rows[0], true);
   } catch (error) {
     console.error('Error en findByEmailOrUsername:', error.message);
     throw error;
   }
 }
+
 /**
  * Buscar usuario por ID
  */
 async function getUserById(id) {
   try {
+    const { idCol, rolePk } = await getUserSchema();
     const [rows] = await pool.execute(
-      `SELECT u.id_usuario, u.id_usuario AS id, u.nombre, u.email AS correo, u.email, u.usuario, 
-              u.idRol, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre, 
-              u.telefono, u.fecha_registro, u.activo 
+      `SELECT u.*, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre
        FROM usuarios u
-       LEFT JOIN roles r ON u.idRol = r.id
-       WHERE u.id_usuario = ? LIMIT 1`,
+       LEFT JOIN roles r ON u.idRol = r.\`${rolePk}\`
+       WHERE u.\`${idCol}\` = ? LIMIT 1`,
       [id]
     );
-    return rows[0] || null;
+    return normalizeUserRow(rows[0], false);
   } catch (error) {
     console.error('Error en getUserById:', error.message);
     throw error;
@@ -45,61 +94,38 @@ async function getUserById(id) {
 }
 
 /**
- * Obtener todos los usuarios del sistema
+ * Obtener todos los usuarios del sistema (con nombre de rol para panel administrativo)
  */
 async function getAllUsers() {
   try {
+    const { idCol, rolePk } = await getUserSchema();
     const [rows] = await pool.execute(
-      `SELECT u.id_usuario, u.id_usuario AS id, u.nombre, u.email AS correo, u.email, u.usuario, 
-              u.idRol, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre, 
-              u.telefono, u.fecha_registro, u.activo 
+      `SELECT u.*, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre
        FROM usuarios u
-       LEFT JOIN roles r ON u.idRol = r.id_rol
-       ORDER BY u.id_usuario DESC`
+       LEFT JOIN roles r ON u.idRol = r.\`${rolePk}\`
+       ORDER BY u.\`${idCol}\` DESC`
     );
-    return rows;
+    return rows.map((row) => normalizeUserRow(row, false));
   } catch (error) {
     console.error('Error en getAllUsers:', error.message);
     throw error;
   }
 }
 
-
 /**
- * 🔵 Lógica para el botón: CONSULTAR USUARIO MEJORADO
- * Buscar usuario por ID
- */
-async function getUserById(id) {
-  try {
-    const [rows] = await pool.execute(
-      `SELECT u.id_usuario, u.id_usuario AS id, u.nombre, u.email AS correo, u.email, u.usuario, 
-              u.idRol, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre, 
-              u.telefono, u.fecha_registro, u.activo 
-       FROM usuarios u
-       LEFT JOIN roles r ON u.idRol = r.id_rol
-       WHERE u.id_usuario = ? LIMIT 1`,
-      [id]
-    );
-    return rows[0] || null;
-  } catch (error) {
-    console.error('Error en getUserById:', error.message);
-    throw error;
-  }
-}
-
-/**
- * 🟢 Lógica para el botón: GUARDAR CAMBIOS
  * Crear nuevo usuario en la tabla 'usuarios'
  */
 async function createUser(datos) {
   try {
-    const { nombre, correo, email, usuario, contraseña, idRol, telefono } = datos;
+    const { nombre, correo, email, usuario, contraseña, password, idRol, telefono } = datos;
+    const { passCol } = await getUserSchema();
     const emailFinal = email || correo;
-    const usuarioFinal = usuario || (emailFinal ? emailFinal.split('@')[0] : 'user_' + Date.now()); 
+    const usuarioFinal = usuario || (emailFinal ? emailFinal.split('@')[0] : 'user_' + Date.now());
+    const passwordFinal = contraseña || password;
 
     const [result] = await pool.execute(
-      'INSERT INTO usuarios (nombre, email, usuario, contraseña, idRol, telefono, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, NOW(), 1)',
-      [nombre, emailFinal, usuarioFinal, contraseña, idRol || 4, telefono || null]
+      `INSERT INTO usuarios (nombre, email, usuario, \`${passCol}\`, idRol, telefono, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, NOW(), 1)`,
+      [nombre, emailFinal, usuarioFinal, passwordFinal, idRol || 4, telefono || null]
     );
 
     if (!result || !result.insertId) {
@@ -114,44 +140,26 @@ async function createUser(datos) {
 }
 
 /**
- * Obtener todos los usuarios del sistema (con nombre de rol para panel administrativo)
- */
-async function getAllUsers() {
-  try {
-    const [rows] = await pool.execute(
-      `SELECT u.id_usuario, u.id_usuario AS id, u.nombre, u.email AS correo, u.email, u.usuario, 
-              u.idRol, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre, 
-              u.telefono, u.fecha_registro, u.activo 
-       FROM usuarios u
-       LEFT JOIN roles r ON u.idRol = r.id_rol
-       ORDER BY u.id_usuario DESC`
-    );
-    return rows;
-  } catch (error) {
-    console.error('Error en getAllUsers:', error.message);
-    throw error;
-  }
-}
-
-/**
- * 🔵 Lógica para el botón: ACTUALIZAR USUARIO (Maneja PUT completo)
+ * Actualizar usuario completo (Maneja PUT completo)
  */
 async function updateUser(id, datos) {
   try {
-    const { nombre, correo, email, usuario, contraseña, idRol, telefono } = datos;
+    const { nombre, correo, email, contraseña, password, idRol, telefono } = datos;
+    const { idCol, passCol } = await getUserSchema();
     const emailFinal = email || correo;
-    const telefono_db = telefono !== undefined && telefono !== null && String(telefono).trim() !== '' 
-      ? String(telefono).trim() 
+    const passwordFinal = contraseña || password;
+    const telefono_db = telefono !== undefined && telefono !== null && String(telefono).trim() !== ''
+      ? String(telefono).trim()
       : null;
 
-    if (contraseña) {
+    if (passwordFinal) {
       await pool.execute(
-        'UPDATE usuarios SET nombre = ?, email = ?, contraseña = ?, idRol = ?, telefono = ? WHERE id_usuario = ?',
-        [nombre, emailFinal, contraseña, idRol, telefono_db, id]
+        `UPDATE usuarios SET nombre = ?, email = ?, \`${passCol}\` = ?, idRol = ?, telefono = ? WHERE \`${idCol}\` = ?`,
+        [nombre, emailFinal, passwordFinal, idRol, telefono_db, id]
       );
     } else {
       await pool.execute(
-        'UPDATE usuarios SET nombre = ?, email = ?, idRol = ?, telefono = ? WHERE id_usuario = ?',
+        `UPDATE usuarios SET nombre = ?, email = ?, idRol = ?, telefono = ? WHERE \`${idCol}\` = ?`,
         [nombre, emailFinal, idRol, telefono_db, id]
       );
     }
@@ -164,18 +172,28 @@ async function updateUser(id, datos) {
 }
 
 /**
- * Lógica para actualización parcial (Maneja PATCH dinámico)
+ * Actualización parcial (Maneja PATCH dinámico)
  */
 async function patchUser(id, camposCambiados) {
   try {
-    const keys = Object.keys(camposCambiados);
+    const { idCol, passCol } = await getUserSchema();
+    const mapped = { ...camposCambiados };
+    if (mapped.contraseña !== undefined && passCol !== 'contraseña') {
+      mapped[passCol] = mapped.contraseña;
+      delete mapped.contraseña;
+    } else if (mapped.password !== undefined && passCol !== 'password') {
+      mapped[passCol] = mapped.password;
+      delete mapped.password;
+    }
+
+    const keys = Object.keys(mapped);
     if (keys.length === 0) return await getUserById(id);
 
-    const asignaciones = keys.map(key => `${key} = ?`).join(', ');
-    const valores = Object.values(camposCambiados);
+    const asignaciones = keys.map((key) => `\`${key}\` = ?`).join(', ');
+    const valores = Object.values(mapped);
     valores.push(id);
 
-    const sql = `UPDATE usuarios SET ${asignaciones} WHERE id_usuario = ?`;
+    const sql = `UPDATE usuarios SET ${asignaciones} WHERE \`${idCol}\` = ?`;
     await pool.execute(sql, valores);
 
     return await getUserById(id);
@@ -186,12 +204,12 @@ async function patchUser(id, camposCambiados) {
 }
 
 /**
- * 🔴 Lógica para el botón: BORRAR USUARIO
  * Eliminar usuario por ID
  */
 async function deleteUser(id) {
   try {
-    await pool.execute('DELETE FROM usuarios WHERE id_usuario = ?', [id]);
+    const { idCol } = await getUserSchema();
+    await pool.execute(`DELETE FROM usuarios WHERE \`${idCol}\` = ?`, [id]);
     return true;
   } catch (error) {
     console.error('Error en deleteUser:', error.message);

@@ -1,4 +1,4 @@
-const { pool } = require('../../config/mysql');
+const { pool, getPrimaryKeyColumn, getTableColumns } = require('../../config/mysql');
 
 async function findUserByEmail(identificador) {
   const [rows] = await pool.execute(
@@ -10,29 +10,30 @@ async function findUserByEmail(identificador) {
   if (!user) return null;
 
   const normalizedId = user.id_usuario ?? user.id;
+  const normalizedPassword = user.contraseña ?? user.contrasena ?? user.password;
+
   return {
     ...user,
     id_usuario: normalizedId,
-    id: normalizedId
+    id: normalizedId,
+    contraseña: normalizedPassword,
+    password: normalizedPassword
   };
 }
 
-async function updatePassword(id_usuario, hashedContraseña) {
-  try {
-    await pool.execute(
-      'UPDATE usuarios SET contraseña = ? WHERE id_usuario = ?',
-      [hashedContraseña, id_usuario]
-    );
-  } catch (err) {
-    if (err.code === 'ER_BAD_FIELD_ERROR') {
-      await pool.execute(
-        'UPDATE usuarios SET contraseña = ? WHERE id = ?',
-        [hashedContraseña, id_usuario]
-      );
-      return;
-    }
-    throw err;
-  }
+async function updatePassword(userId, hashedContraseña) {
+  const pkCol = (await getPrimaryKeyColumn(pool, 'usuarios', ['id_usuario', 'id'])) || 'id_usuario';
+  const cols = (await getTableColumns(pool, 'usuarios').catch(() => [])).map((c) => c.COLUMN_NAME);
+  const passCol = cols.includes('contraseña')
+    ? 'contraseña'
+    : cols.includes('password')
+      ? 'password'
+      : 'contraseña';
+
+  await pool.execute(
+    `UPDATE usuarios SET \`${passCol}\` = ? WHERE \`${pkCol}\` = ?`,
+    [hashedContraseña, userId]
+  );
 }
 
 module.exports = {
