@@ -258,7 +258,7 @@ a {
    CUERPO DE PÁGINAS
    ============================================================ */
 .page-body {
-  padding: 2rem 1.75rem;
+  padding: 2rem 1.75rem 6rem;
   flex: 1;
   max-width: 1400px;
   width: 100%;
@@ -931,7 +931,7 @@ textarea.form-control {
   }
 
   .page-body {
-    padding: 1.25rem 1rem;
+    padding: 1.25rem 1rem 5.5rem;
   }
 
   .navbar {

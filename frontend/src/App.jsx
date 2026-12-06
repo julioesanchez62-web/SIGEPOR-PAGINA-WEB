@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { ROLES } from './context/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { Layout } from './components/Layout';
+import { WhatsappSupportButton } from './components/WhatsappSupportButton';
 
 // Páginas
 import { LoginPage } from './pages/LoginPage';
@@ -18,6 +19,7 @@ import { NotFoundPage } from './pages/NotFoundPage';
 
 export function App() {
   return (
+    <>
     <Routes>
       {/* Ruta Pública: Login */}
       <Route path="/login" element={<LoginPage />} />
@@ -113,6 +115,8 @@ export function App() {
       {/* Fallback global */}
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
+    <WhatsappSupportButton />
+    </>
   );
 }
 

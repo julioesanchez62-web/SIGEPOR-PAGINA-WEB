@@ -1,0 +1,280 @@
+/* ==========================================================================
+   BOTÓN FLOTANTE GLOBAL DE WHATSAPP (FAB) Y MENÚ DE SOPORTE SIGEPOR
+   Migrado desde frontend/assets/css/optipig-theme.css con estética Dark Glass
+   ========================================================================== */
+
+.whatsapp-support-wrapper {
+  position: fixed;
+  bottom: 25px;
+  right: 25px;
+  z-index: 45; /* Por encima de navbar (30) y sidebar (40), debajo de modales (50) */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.whatsapp-support-wrapper > * {
+  pointer-events: auto;
+}
+
+.whatsapp-fab {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(135deg, #25D366, #128C7E);
+  box-shadow: 0 4px 18px rgba(37, 211, 102, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  outline: none;
+}
+
+.whatsapp-fab:hover,
+.whatsapp-fab:focus-visible {
+  transform: scale(1.1) translateY(-3px);
+  box-shadow: 0 8px 25px rgba(37, 211, 102, 0.65);
+}
+
+.whatsapp-fab.is-open {
+  transform: scale(1.04);
+  box-shadow: 0 8px 25px rgba(37, 211, 102, 0.65), 0 0 0 3px rgba(37, 211, 102, 0.25);
+}
+
+.whatsapp-fab svg {
+  width: 32px;
+  height: 32px;
+  fill: #ffffff;
+}
+
+.whatsapp-fab .fab-tooltip {
+  position: absolute;
+  right: 70px;
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(10px);
+  transition: all 0.25s ease;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.whatsapp-fab:hover .fab-tooltip,
+.whatsapp-fab:focus-visible .fab-tooltip {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Menú / Tarjeta informativa de soporte */
+.whatsapp-support-card {
+  margin-bottom: 14px;
+  width: 310px;
+  max-width: calc(100vw - 32px);
+  background: rgba(13, 21, 38, 0.96);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(37, 211, 102, 0.32);
+  border-radius: 16px;
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.65),
+    0 0 35px rgba(37, 211, 102, 0.12);
+  overflow: hidden;
+  animation: whatsappCardIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes whatsappCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.whatsapp-support-header {
+  padding: 0.9rem 1.05rem;
+  background: linear-gradient(135deg, rgba(37, 211, 102, 0.22), rgba(18, 140, 126, 0.22));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.whatsapp-support-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.whatsapp-support-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #25D366, #128C7E);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(37, 211, 102, 0.35);
+}
+
+.whatsapp-support-badge svg {
+  width: 20px;
+  height: 20px;
+  fill: #ffffff;
+}
+
+.whatsapp-support-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.2;
+}
+
+.whatsapp-support-status {
+  font-size: 0.72rem;
+  color: #6ee7b7;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.whatsapp-support-close {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  color: #94a3b8;
+  font-size: 0.85rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.whatsapp-support-close:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+.whatsapp-support-body {
+  padding: 1rem 1.05rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.whatsapp-support-desc {
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.whatsapp-support-info {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.whatsapp-support-info-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.whatsapp-support-info-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  font-weight: 700;
+}
+
+.whatsapp-support-info-value {
+  font-size: 0.82rem;
+  color: #f8fafc;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.whatsapp-support-info-value a {
+  color: #34d399;
+  text-decoration: none;
+}
+
+.whatsapp-support-info-value a:hover {
+  text-decoration: underline;
+}
+
+.whatsapp-support-cta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.72rem 1rem;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #25D366, #128C7E);
+  color: #ffffff;
+  font-size: 0.86rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 4px 16px rgba(37, 211, 102, 0.35);
+  transition: all 0.2s ease;
+}
+
+.whatsapp-support-cta:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(37, 211, 102, 0.55);
+  filter: brightness(1.06);
+}
+
+.whatsapp-support-cta svg {
+  width: 18px;
+  height: 18px;
+  fill: #ffffff;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .whatsapp-support-wrapper {
+    bottom: 18px;
+    right: 18px;
+  }
+
+  .whatsapp-fab {
+    width: 52px;
+    height: 52px;
+  }
+
+  .whatsapp-fab svg {
+    width: 28px;
+    height: 28px;
+  }
+
+  .whatsapp-fab .fab-tooltip {
+    display: none;
+  }
+}

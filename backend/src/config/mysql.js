@@ -6,20 +6,22 @@
 const mysql = require('mysql2/promise');
 const { db } = require('./env');
 
+const isRemoteDB = db.host && db.host !== 'localhost' && db.host !== '127.0.0.1';
+
 const pool = mysql.createPool({
   host: db.host,
-  port: parseInt(db.port, 10) || 3306,
+  port: parseInt(db.port, 10) || 4000,
   user: db.user,
   password: db.password,
   database: db.database,
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: isRemoteDB ? 3 : 10,
   queueLimit: 0,
   connectTimeout: 15000,
   enableKeepAlive: true,
-  keepAliveInitialDelay: 10000
+  keepAliveInitialDelay: 10000,
+  ssl: isRemoteDB ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined
 });
-
 /**
  * Asegurar que una columna exista en una tabla (Auto-Migración)
  */
