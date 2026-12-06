@@ -6,7 +6,7 @@ import axios from 'axios';
  * - En local usa VITE_API_URL (ej. http://localhost:3001)
  */
 
-const rawBaseURL = import.meta.env.VITE_API_URL || '';
+const rawBaseURL = import.meta.env.VITE_API_URL || '/api';
 let formattedURL = String(rawBaseURL).trim();
 
 // Solo anteponer https:// si se configuró un dominio externo sin protocolo (ignorar rutas relativas que inician con '/')
