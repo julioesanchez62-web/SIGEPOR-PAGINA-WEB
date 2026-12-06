@@ -5,7 +5,7 @@
  * - Omite llamadas a /api para delegarlas a IndexedDB y Axios
  */
 
-const CACHE_NAME = 'sigepor-static-v1';
+const CACHE_NAME = 'sigepor-static-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

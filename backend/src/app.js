@@ -10,7 +10,7 @@ const app = express();
 
 /**
  * 1. REVERSE PROXY CONFIGURATION
- * Requerido en Railway, Heroku, Render o Docker para detectar HTTPS
+ * Requerido en Vercel Serverless y entornos proxy para detectar HTTPS
  * y permitir que las cookies 'Secure' y 'SameSite=None' no sean bloqueadas por el navegador.
  */
 app.set('trust proxy', 1);
@@ -28,13 +28,12 @@ const corsOptions = {
     // Permitir llamadas sin origen (Postman, curl, server-to-server)
     if (!origin) return callback(null, true);
 
-    // Permitir Vercel (*.vercel.app), Railway (*.railway.app), localhost y orígenes explícitos
+    // Permitir Vercel (*.vercel.app), localhost y orígenes explícitos
     const isVercel = /\.vercel\.app$/.test(origin);
-    const isRailway = /\.railway\.app$/.test(origin);
     const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
     const isExplicit = allowedExplicit.indexOf(origin) !== -1 || corsOrigin === '*';
 
-    if (isVercel || isRailway || isLocalhost || isExplicit) {
+    if (isVercel || isLocalhost || isExplicit) {
       return callback(null, true);
     }
 
@@ -69,8 +68,12 @@ app.use(session({
 app.use(passport.initialize());
 app.use(passport.session());
 
-// 5. Rutas principales de la aplicación
+// 5. Rutas de salud y rutas principales de la aplicación
+app.get(['/health', '/api/health'], (req, res) => {
+  res.status(200).json({ status: 'ok', message: 'SIGEPOR backend is running' });
+});
 app.use('/api', indexRoutes);
+app.use('/', indexRoutes);
 
 // 6. Capturador de 404 (Rutas no encontradas)
 app.use((req, res, next) => {

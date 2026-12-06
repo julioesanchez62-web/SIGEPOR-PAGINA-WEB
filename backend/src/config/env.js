@@ -4,21 +4,21 @@ require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 require('dotenv').config();
 
 /**
- * Normalización de variables de base de datos
- * Admite tanto variables personalizadas (DB_HOST) como las inyectadas nativamente por Railway (MYSQLHOST)
+ * Normalización de variables de base de datos (TiDB Cloud / MySQL local)
  */
-const dbHost = process.env.DB_HOST || process.env.MYSQLHOST;
-const dbPort = Number(process.env.DB_PORT || process.env.MYSQLPORT || 3306);
-const dbUser = process.env.DB_USER || process.env.MYSQLUSER;
-const dbPassword = process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : (process.env.MYSQLPASSWORD || '');
-const dbName = process.env.DB_NAME || process.env.MYSQLDATABASE;
+const dbHost = process.env.DB_HOST;
+const isRemoteHost = Boolean(dbHost && dbHost !== 'localhost' && dbHost !== '127.0.0.1');
+const dbPort = Number(process.env.DB_PORT || (isRemoteHost ? 4000 : 3306));
+const dbUser = process.env.DB_USER;
+const dbPassword = process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : '';
+const dbName = process.env.DB_NAME;
 const jwtSecret = process.env.JWT_SECRET;
 
 // Validación estricta con diagnóstico claro de qué variable falta
 const missing = [];
-if (!dbHost) missing.push('DB_HOST (o MYSQLHOST)');
-if (!dbUser) missing.push('DB_USER (o MYSQLUSER)');
-if (!dbName) missing.push('DB_NAME (o MYSQLDATABASE)');
+if (!dbHost) missing.push('DB_HOST');
+if (!dbUser) missing.push('DB_USER');
+if (!dbName) missing.push('DB_NAME');
 if (!jwtSecret) missing.push('JWT_SECRET');
 
 if (missing.length > 0) {

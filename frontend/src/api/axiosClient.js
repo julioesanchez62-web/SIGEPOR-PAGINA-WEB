@@ -2,8 +2,8 @@ import axios from 'axios';
 
 /**
  * Cliente HTTP centralizado con Axios para SIGEPOR
- * - En producción (Vercel) usa ruta relativa ('') para que vercel.json enrute /api/* sin CORS ni servidores externos
- * - En local usa VITE_API_URL (ej. http://localhost:3001)
+ * - En producción (Vercel) usa ruta relativa ('/api') para que vercel.json enrute /api/* hacia Serverless Functions
+ * - En local usa VITE_API_URL o '/api' (con proxy de Vite en vite.config.js hacia http://localhost:3001)
  */
 
 const rawBaseURL = import.meta.env.VITE_API_URL || '/api';
@@ -37,9 +37,12 @@ export const setGlobalErrorHandler = (handler) => {
   globalErrorHandler = handler;
 };
 
-// Interceptor de Solicitudes: Adjuntar JWT automáticamente
+// Interceptor de Solicitudes: Adjuntar JWT automáticamente y evitar prefijos duplicados /api/api
 axiosClient.interceptors.request.use(
   (config) => {
+    if (config.url && config.url.startsWith('/api/') && baseURL.endsWith('/api')) {
+      config.url = config.url.replace(/^\/api/, '');
+    }
     const token = localStorage.getItem('sigepor_token') || sessionStorage.getItem('sigepor_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;

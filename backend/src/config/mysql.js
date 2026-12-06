@@ -6,11 +6,11 @@
 const mysql = require('mysql2/promise');
 const { db } = require('./env');
 
-const isRemoteDB = db.host && db.host !== 'localhost' && db.host !== '127.0.0.1';
+const isRemoteDB = Boolean(db.host && db.host !== 'localhost' && db.host !== '127.0.0.1');
 
 const pool = mysql.createPool({
   host: db.host,
-  port: parseInt(db.port, 10) || 4000,
+  port: parseInt(db.port, 10) || (isRemoteDB ? 4000 : 3306),
   user: db.user,
   password: db.password,
   database: db.database,

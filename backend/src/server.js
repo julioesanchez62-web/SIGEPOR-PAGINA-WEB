@@ -8,7 +8,7 @@ const { connectMySQL } = require('./config/mysql');
 
 /**
  * Iniciar servidor con validación de MySQL (Fail Fast)
- * Escucha obligatoriamente en 0.0.0.0 para que el proxy público de Railway enrute el tráfico.
+ * Escucha en 0.0.0.0 para entornos locales y contenedores.
  */
 async function startServer() {
   try {
