@@ -1,22 +1,23 @@
 const express = require('express');
 const router = express.Router();
-const { pool } = require('../../config/mysql');
+const { pool, getSchemaKeys } = require('../../config/mysql');
 
 // GET: Obtener todos los logs de actividad
 router.get('/', async (req, res, next) => {
   try {
+    const { veterinarios: vetPk, usuarios: userPk } = await getSchemaKeys();
     const [rows] = await pool.execute(`
-      SELECT 
-        l.id, 
-        l.veterinario_id, 
+      SELECT
+        l.id,
+        l.veterinario_id,
         l.id_usuario,
         COALESCE(v.nombre, u.nombre, 'Administrador / Personal') AS veterinario_nombre,
-        l.accion, 
-        l.descripcion, 
-        DATE_FORMAT(l.fecha_hora, '%Y-%m-%d %H:%i:%s') AS fecha_hora 
+        l.accion,
+        l.descripcion,
+        DATE_FORMAT(l.fecha_hora, '%Y-%m-%d %H:%i:%s') AS fecha_hora
       FROM logs_actividad l
-      LEFT JOIN veterinarios v ON l.veterinario_id = v.id_veterinario
-      LEFT JOIN usuarios u ON (l.id_usuario = u.id_usuario OR l.veterinario_id = u.id_usuario)
+      LEFT JOIN veterinarios v ON l.veterinario_id = v.\`${vetPk}\`
+      LEFT JOIN usuarios u ON (l.id_usuario = u.\`${userPk}\` OR l.veterinario_id = u.\`${userPk}\`)
       ORDER BY l.id DESC
     `);
     return res.status(200).json({

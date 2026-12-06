@@ -1,4 +1,4 @@
-const { pool } = require('../../config/mysql');
+const { pool, getSchemaKeys } = require('../../config/mysql');
 
 // --- ALIMENTACION ---
 async function getAlimentos() {
@@ -34,7 +34,8 @@ async function deleteAlimento(id) {
 
 // --- CORRALES ---
 async function getCorrales() {
-  const [rows] = await pool.execute('SELECT id_corral, id_corral AS id, nombre, capacidad, tipo_alimentacion, estado_limpieza, ubicacion FROM corrales ORDER BY id_corral ASC');
+  const { corrales: corralPk } = await getSchemaKeys();
+  const [rows] = await pool.execute(`SELECT \`${corralPk}\` AS id_corral, \`${corralPk}\` AS id, nombre, capacidad, tipo_alimentacion, estado_limpieza, ubicacion FROM corrales ORDER BY \`${corralPk}\` ASC`);
   return rows;
 }
 

@@ -1,9 +1,10 @@
-const { pool } = require('../../config/mysql');
+const { pool, getSchemaKeys } = require('../../config/mysql');
 
 // --- VACUNAS ---
 async function getAllVacunas() {
+  const { porcinos: porcinoPk, veterinarios: vetPk } = await getSchemaKeys();
   const [rows] = await pool.execute(`
-    SELECT 
+    SELECT
       v.id,
       v.porcino_id,
       v.id_veterinario,
@@ -16,8 +17,8 @@ async function getAllVacunas() {
       v.proxima_vacuna_dias,
       v.notas
     FROM vacunacion v
-    LEFT JOIN porcinos p ON v.porcino_id = p.id_porcino OR v.porcino_id = p.identificacion
-    LEFT JOIN veterinarios vet ON v.id_veterinario = vet.id_veterinario
+    LEFT JOIN porcinos p ON v.porcino_id = p.\`${porcinoPk}\` OR v.porcino_id = p.identificacion
+    LEFT JOIN veterinarios vet ON v.id_veterinario = vet.\`${vetPk}\`
     ORDER BY v.fecha_aplicacion DESC
   `);
   return rows;
@@ -50,8 +51,9 @@ async function deleteVacuna(id) {
 
 // --- ENFERMEDADES ---
 async function getAllEnfermedades() {
+  const { porcinos: porcinoPk } = await getSchemaKeys();
   const [rows] = await pool.execute(`
-    SELECT 
+    SELECT
       e.id,
       e.porcino_id,
       p.identificacion AS porcino_codigo,
@@ -60,7 +62,7 @@ async function getAllEnfermedades() {
       e.tratamiento,
       e.estado
     FROM enfermedades e
-    LEFT JOIN porcinos p ON e.porcino_id = p.id_porcino OR e.porcino_id = p.identificacion
+    LEFT JOIN porcinos p ON e.porcino_id = p.\`${porcinoPk}\` OR e.porcino_id = p.identificacion
     ORDER BY e.fecha_diagnostico DESC
   `);
   return rows;

@@ -1,37 +1,35 @@
 /**
  * Repository del módulo de porcinos
- *
- * RESPONSABILIDAD:
- * - Interactuar directamente con la base de datos MySQL (tabla 'porcinos')
- * - Ejecutar consultas SQL (SELECT, INSERT, UPDATE, DELETE)
+ * Soporta dinámicamente llaves primarias 'id' e 'id_*' en porcinos, veterinarios y corrales.
  */
 
-const { pool } = require('../../config/mysql');
+const { pool, getSchemaKeys } = require('../../config/mysql');
 
 /**
- * Obtener todos los porcinos registrados con nombre de veterinario asignado
+ * Obtener todos los porcinos registrados con nombre de veterinario y corral asignado
  */
 async function getAllPorcinos() {
   try {
+    const { porcinos: porcinoPk, veterinarios: vetPk, corrales: corralPk } = await getSchemaKeys();
     const [rows] = await pool.execute(`
-      SELECT 
-        p.id_porcino,
-        p.id_porcino AS id, 
-        p.identificacion, 
-        p.raza, 
-        p.peso, 
-        p.estado_salud, 
-        DATE_FORMAT(p.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento, 
-        p.genero, 
-        p.veterinario_id, 
+      SELECT
+        p.\`${porcinoPk}\` AS id_porcino,
+        p.\`${porcinoPk}\` AS id,
+        p.identificacion,
+        p.raza,
+        p.peso,
+        p.estado_salud,
+        DATE_FORMAT(p.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
+        p.genero,
+        p.veterinario_id,
         p.id_corral,
         DATE_FORMAT(p.fecha_registro, '%Y-%m-%d %H:%i:%s') AS fecha_registro,
         v.nombre AS veterinario_nombre,
         c.nombre AS corral_nombre
       FROM porcinos p
-      LEFT JOIN veterinarios v ON p.veterinario_id = v.id_veterinario
-      LEFT JOIN corrales c ON p.id_corral = c.id_corral
-      ORDER BY p.id_porcino DESC
+      LEFT JOIN veterinarios v ON p.veterinario_id = v.\`${vetPk}\`
+      LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\`
+      ORDER BY p.\`${porcinoPk}\` DESC
     `);
     return rows;
   } catch (error) {
@@ -45,26 +43,27 @@ async function getAllPorcinos() {
  */
 async function getPorcinoByIdOrIdentificacion(identificador) {
   try {
+    const { porcinos: porcinoPk, veterinarios: vetPk, corrales: corralPk } = await getSchemaKeys();
     const isNum = Number.isInteger(Number(identificador)) && String(identificador).trim() !== '' && !isNaN(identificador);
     const query = `
-      SELECT 
-        p.id_porcino,
-        p.id_porcino AS id, 
-        p.identificacion, 
-        p.raza, 
-        p.peso, 
-        p.estado_salud, 
-        DATE_FORMAT(p.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento, 
-        p.genero, 
-        p.veterinario_id, 
+      SELECT
+        p.\`${porcinoPk}\` AS id_porcino,
+        p.\`${porcinoPk}\` AS id,
+        p.identificacion,
+        p.raza,
+        p.peso,
+        p.estado_salud,
+        DATE_FORMAT(p.fecha_nacimiento, '%Y-%m-%d') AS fecha_nacimiento,
+        p.genero,
+        p.veterinario_id,
         p.id_corral,
         DATE_FORMAT(p.fecha_registro, '%Y-%m-%d %H:%i:%s') AS fecha_registro,
         v.nombre AS veterinario_nombre,
         c.nombre AS corral_nombre
       FROM porcinos p
-      LEFT JOIN veterinarios v ON p.veterinario_id = v.id_veterinario
-      LEFT JOIN corrales c ON p.id_corral = c.id_corral
-      WHERE ${isNum ? 'p.id_porcino = ? OR p.identificacion = ?' : 'p.identificacion = ?'}
+      LEFT JOIN veterinarios v ON p.veterinario_id = v.\`${vetPk}\`
+      LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\`
+      WHERE ${isNum ? `p.\`${porcinoPk}\` = ? OR p.identificacion = ?` : 'p.identificacion = ?'}
       LIMIT 1
     `;
     const params = isNum ? [Number(identificador), String(identificador)] : [String(identificador)];
@@ -87,8 +86,8 @@ async function createPorcino(datos) {
     const fecha_registro = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
     const [resultado] = await pool.execute(`
-      INSERT INTO porcinos 
-      (veterinario_id, id_corral, identificacion, raza, peso, estado_salud, fecha_nacimiento, genero, fecha_registro) 
+      INSERT INTO porcinos
+      (veterinario_id, id_corral, identificacion, raza, peso, estado_salud, fecha_nacimiento, genero, fecha_registro)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       vetId ? Number(vetId) : null,
@@ -114,22 +113,23 @@ async function createPorcino(datos) {
  */
 async function updatePorcino(id, datos) {
   try {
+    const { porcinos: porcinoPk } = await getSchemaKeys();
     const { veterinario_id, id_veterinario, id_corral, corral_id, identificacion, raza, peso, estado_salud, fecha_nacimiento, genero } = datos;
     const vetId = id_veterinario || veterinario_id;
     const corrId = id_corral || corral_id;
 
     await pool.execute(`
-      UPDATE porcinos 
-      SET 
-        veterinario_id = ?, 
+      UPDATE porcinos
+      SET
+        veterinario_id = ?,
         id_corral = ?,
-        identificacion = ?, 
-        raza = ?, 
-        peso = ?, 
-        estado_salud = ?, 
-        fecha_nacimiento = ?, 
+        identificacion = ?,
+        raza = ?,
+        peso = ?,
+        estado_salud = ?,
+        fecha_nacimiento = ?,
         genero = ?
-      WHERE id_porcino = ? OR identificacion = ?
+      WHERE \`${porcinoPk}\` = ? OR identificacion = ?
     `, [
       vetId ? Number(vetId) : null,
       corrId ? Number(corrId) : null,
@@ -155,9 +155,10 @@ async function updatePorcino(id, datos) {
  */
 async function deletePorcino(id) {
   try {
+    const { porcinos: porcinoPk } = await getSchemaKeys();
     const isNum = Number.isInteger(Number(id)) && String(id).trim() !== '' && !isNaN(id);
     const [result] = isNum
-      ? await pool.execute('DELETE FROM porcinos WHERE id_porcino = ? OR identificacion = ?', [Number(id), String(id)])
+      ? await pool.execute(`DELETE FROM porcinos WHERE \`${porcinoPk}\` = ? OR identificacion = ?`, [Number(id), String(id)])
       : await pool.execute('DELETE FROM porcinos WHERE identificacion = ?', [String(id)]);
     return result.affectedRows > 0;
   } catch (error) {
@@ -171,8 +172,9 @@ async function deletePorcino(id) {
  */
 async function getVeterinarios() {
   try {
+    const { veterinarios: vetPk } = await getSchemaKeys();
     const [rows] = await pool.execute(
-      'SELECT id_veterinario, id_veterinario AS id, nombre, activo FROM veterinarios ORDER BY nombre ASC'
+      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, nombre, activo FROM veterinarios ORDER BY nombre ASC`
     );
     return rows;
   } catch (error) {

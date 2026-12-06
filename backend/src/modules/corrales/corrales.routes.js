@@ -1,14 +1,15 @@
 const express = require('express');
 const router = express.Router();
-const { pool } = require('../../config/mysql');
+const { pool, getSchemaKeys } = require('../../config/mysql');
 
 // GET: Obtener todos los corrales
 router.get('/', async (req, res, next) => {
   try {
+    const { corrales: corralPk } = await getSchemaKeys();
     const [rows] = await pool.execute(`
-      SELECT id_corral, id_corral AS id, nombre, capacidad, tipo_alimentacion, estado_limpieza, ubicacion 
-      FROM corrales 
-      ORDER BY id_corral DESC
+      SELECT \`${corralPk}\` AS id_corral, \`${corralPk}\` AS id, nombre, capacidad, tipo_alimentacion, estado_limpieza, ubicacion
+      FROM corrales
+      ORDER BY \`${corralPk}\` DESC
     `);
     return res.status(200).json({
       status: 'success',
@@ -22,6 +23,7 @@ router.get('/', async (req, res, next) => {
 // POST: Registrar un nuevo corral
 router.post('/', async (req, res, next) => {
   try {
+    const { corrales: corralPk } = await getSchemaKeys();
     const { nombre, capacidad, tipo_alimentacion, estado_limpieza, ubicacion } = req.body;
 
     if (!nombre) {
@@ -42,7 +44,10 @@ router.post('/', async (req, res, next) => {
       ubicacion || 'Nave Principal'
     ]);
 
-    const [nuevo] = await pool.execute('SELECT id_corral, id_corral AS id, nombre, capacidad, tipo_alimentacion, estado_limpieza, ubicacion FROM corrales WHERE id_corral = ?', [result.insertId]);
+    const [nuevo] = await pool.execute(
+      `SELECT \`${corralPk}\` AS id_corral, \`${corralPk}\` AS id, nombre, capacidad, tipo_alimentacion, estado_limpieza, ubicacion FROM corrales WHERE \`${corralPk}\` = ?`,
+      [result.insertId]
+    );
 
     return res.status(201).json({
       status: 'success',

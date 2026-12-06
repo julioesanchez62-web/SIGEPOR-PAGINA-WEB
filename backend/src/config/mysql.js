@@ -64,6 +64,38 @@ async function getPrimaryKeyColumn(executor, table, preferredCandidates = []) {
   }
 }
 
+let cachedSchemaKeys = null;
+
+/**
+ * Obtiene y cachea los nombres reales de llaves primarias de las tablas principales
+ * (soporta tanto 'id' como 'id_*' según el entorno: local o TiDB Cloud).
+ */
+async function getSchemaKeys() {
+  if (cachedSchemaKeys) return cachedSchemaKeys;
+
+  const [usuarios, veterinarios, porcinos, corrales, roles] = await Promise.all([
+    getPrimaryKeyColumn(pool, 'usuarios', ['id_usuario', 'id']),
+    getPrimaryKeyColumn(pool, 'veterinarios', ['id_veterinario', 'id']),
+    getPrimaryKeyColumn(pool, 'porcinos', ['id_porcino', 'id']),
+    getPrimaryKeyColumn(pool, 'corrales', ['id_corral', 'id']),
+    getPrimaryKeyColumn(pool, 'roles', ['id_rol', 'id'])
+  ]);
+
+  const resolved = {
+    usuarios: usuarios || 'id_usuario',
+    veterinarios: veterinarios || 'id_veterinario',
+    porcinos: porcinos || 'id_porcino',
+    corrales: corrales || 'id_corral',
+    roles: roles || 'id_rol'
+  };
+
+  if (usuarios && veterinarios && porcinos && corrales && roles) {
+    cachedSchemaKeys = resolved;
+  }
+
+  return resolved;
+}
+
 /**
  * Asegurar que una columna exista en una tabla (Auto-Migración)
  */
@@ -86,71 +118,6 @@ async function ensureColumn(executor, table, column, typeDef) {
 }
 
 /**
- * Eliminar llaves foráneas huérfanas o que referencien columnas inexistentes / 'id' antiguo
- * antes de normalizar nombres de llaves primarias (evita errores en TiDB Cloud y MySQL 8).
- */
-async function dropStaleForeignKeys(executor) {
-  try {
-    const [fks] = await executor.execute(
-      `SELECT kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, kcu.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME
-       FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
-       WHERE kcu.TABLE_SCHEMA = ?
-         AND kcu.REFERENCED_TABLE_NAME IS NOT NULL`,
-      [db.database]
-    );
-
-    for (const fk of fks || []) {
-      const [refCols] = await executor.execute(
-        `SELECT COLUMN_NAME
-         FROM INFORMATION_SCHEMA.COLUMNS
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
-        [db.database, fk.REFERENCED_TABLE_NAME, fk.REFERENCED_COLUMN_NAME]
-      );
-
-      const isMissingRefCol = !refCols || refCols.length === 0;
-      const isLegacyIdToRename =
-        fk.REFERENCED_COLUMN_NAME === 'id' &&
-        ['usuarios', 'corrales', 'porcinos', 'veterinarios'].includes(fk.REFERENCED_TABLE_NAME);
-
-      if (isMissingRefCol || isLegacyIdToRename) {
-        try {
-          console.warn(
-            `🔧 Eliminando FK obsoleta '${fk.CONSTRAINT_NAME}' en '${fk.TABLE_NAME}' -> '${fk.REFERENCED_TABLE_NAME}(${fk.REFERENCED_COLUMN_NAME})'...`
-          );
-          await executor.execute(
-            `ALTER TABLE \`${fk.TABLE_NAME}\` DROP FOREIGN KEY \`${fk.CONSTRAINT_NAME}\``
-          );
-        } catch (dropErr) {
-          console.warn(
-            `⚠️ Aviso al eliminar FK '${fk.CONSTRAINT_NAME}' en '${fk.TABLE_NAME}':`,
-            dropErr.message
-          );
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('⚠️ Aviso al inspeccionar llaves foráneas obsoletas:', err.message);
-  }
-}
-
-/**
- * Renombrar columna si el nombre antiguo existe (Normalización automática)
- */
-async function renameColumnIfOldExists(executor, table, oldCol, newCol, typeDef) {
-  try {
-    const cols = await getTableColumns(executor, table);
-    const colNames = cols.map((c) => c.COLUMN_NAME);
-
-    if (colNames.includes(oldCol) && !colNames.includes(newCol)) {
-      console.log(`🔧 Normalizando esquema: renombrando '${oldCol}' a '${newCol}' en '${table}'...`);
-      await executor.execute(`ALTER TABLE \`${table}\` CHANGE \`${oldCol}\` \`${newCol}\` ${typeDef}`);
-    }
-  } catch (err) {
-    console.warn(`⚠️ Aviso al renombrar columna ${oldCol} en ${table}:`, err.message);
-  }
-}
-
-/**
  * Crear o validar una llave foránea de forma segura sin detener el arranque ni lanzar HTTP 500.
  * Detecta dinámicamente la llave primaria real (id o id_<tabla>) de la tabla referenciada.
  */
@@ -169,13 +136,13 @@ async function ensureForeignKey(
   try {
     const tableCols = (await getTableColumns(executor, table)).map((c) => c.COLUMN_NAME);
     if (!tableCols.includes(column)) {
-      console.warn(`⚠️ Aviso FK '${constraintName}': la columna '${column}' no existe en '${table}'.`);
+      console.warn(`FK omitida: la columna '${column}' no existe en '${table}'.`);
       return;
     }
 
     const refColumn = await getPrimaryKeyColumn(executor, refTable, preferredRefColumns);
     if (!refColumn) {
-      console.warn(`⚠️ Aviso FK '${constraintName}': no se encontró PK válida en '${refTable}'.`);
+      console.warn(`FK omitida: no se encontró llave primaria en '${refTable}'.`);
       return;
     }
 
@@ -187,16 +154,7 @@ async function ensureForeignKey(
     );
 
     if (existing && existing.length > 0) {
-      const current = existing[0];
-      if (current.REFERENCED_TABLE_NAME === refTable && current.REFERENCED_COLUMN_NAME === refColumn) {
-        return;
-      }
-
-      try {
-        await executor.execute(`ALTER TABLE \`${table}\` DROP FOREIGN KEY \`${constraintName}\``);
-      } catch (dropErr) {
-        console.warn(`⚠️ Aviso al reemplazar FK '${constraintName}' en '${table}':`, dropErr.message);
-      }
+      return;
     }
 
     await executor.execute(
@@ -206,10 +164,7 @@ async function ensureForeignKey(
        ON DELETE ${onDelete} ON UPDATE ${onUpdate}`
     );
   } catch (err) {
-    console.warn(
-      `⚠️ Aviso al asegurar FK '${constraintName}' (${table}.${column} -> ${refTable}):`,
-      err.message
-    );
+    console.warn('FK omitida:', err.message);
   }
 }
 
@@ -386,19 +341,9 @@ async function connectMySQL() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
-    // 12. AUTO-MIGRACIÓN DE NORMALIZACIÓN: Limpiar FKs obsoletas y renombrar 'id' -> 'id_*'
-    try {
-      await conn.execute('SET FOREIGN_KEY_CHECKS = 0');
-      await dropStaleForeignKeys(conn);
-      await renameColumnIfOldExists(conn, 'usuarios', 'id', 'id_usuario', 'INT NOT NULL AUTO_INCREMENT');
-      await renameColumnIfOldExists(conn, 'corrales', 'id', 'id_corral', 'INT NOT NULL AUTO_INCREMENT');
-      await renameColumnIfOldExists(conn, 'porcinos', 'id', 'id_porcino', 'INT NOT NULL AUTO_INCREMENT');
-      await renameColumnIfOldExists(conn, 'veterinarios', 'id', 'id_veterinario', 'INT NOT NULL AUTO_INCREMENT');
-    } finally {
-      await conn.execute('SET FOREIGN_KEY_CHECKS = 1').catch(() => {});
-    }
+    // Nota: No se renombran las llaves primarias 'id' existentes para preservar compatibilidad con TiDB Cloud.
 
-    // 13. AUTO-MIGRACIÓN DE COLUMNAS REQUERIDAS
+    // 12. AUTO-MIGRACIÓN DE COLUMNAS REQUERIDAS
     await ensureColumn(conn, 'veterinarios', 'id_usuario', 'INT NULL');
     await ensureColumn(conn, 'porcinos', 'id_corral', 'INT NULL');
     await ensureColumn(conn, 'alimentacion', 'id_porcino', 'INT NULL');
@@ -434,72 +379,107 @@ async function connectMySQL() {
     await ensureColumn(conn, 'logs_actividad', 'descripcion', 'TEXT NULL');
     await ensureColumn(conn, 'logs_actividad', 'fecha_hora', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP');
 
-    // 14. AUTO-MIGRACIÓN SEGURA DE LLAVES FORÁNEAS (con detección dinámica de PK real)
-    await ensureForeignKey(conn, {
-      table: 'usuarios',
-      constraintName: 'fk_usuarios_roles',
-      column: 'idRol',
-      refTable: 'roles',
-      preferredRefColumns: ['id_rol', 'id'],
-      onDelete: 'SET NULL',
-      onUpdate: 'CASCADE'
-    });
-    await ensureForeignKey(conn, {
-      table: 'porcinos',
-      constraintName: 'fk_porcinos_veterinarios',
-      column: 'veterinario_id',
-      refTable: 'veterinarios',
-      preferredRefColumns: ['id_veterinario', 'id'],
-      onDelete: 'SET NULL',
-      onUpdate: 'CASCADE'
-    });
-    await ensureForeignKey(conn, {
-      table: 'porcinos',
-      constraintName: 'fk_porcinos_corrales',
-      column: 'id_corral',
-      refTable: 'corrales',
-      preferredRefColumns: ['id_corral', 'id'],
-      onDelete: 'SET NULL',
-      onUpdate: 'CASCADE'
-    });
-    await ensureForeignKey(conn, {
-      table: 'eventos_reproductivos',
-      constraintName: 'fk_eventos_porcinos',
-      column: 'porcino_id',
-      refTable: 'porcinos',
-      preferredRefColumns: ['id_porcino', 'id'],
-      onDelete: 'CASCADE',
-      onUpdate: 'CASCADE'
-    });
-    await ensureForeignKey(conn, {
-      table: 'vacunacion',
-      constraintName: 'fk_vacunacion_porcinos',
-      column: 'porcino_id',
-      refTable: 'porcinos',
-      preferredRefColumns: ['id_porcino', 'id'],
-      onDelete: 'CASCADE',
-      onUpdate: 'CASCADE'
-    });
-    await ensureForeignKey(conn, {
-      table: 'enfermedades',
-      constraintName: 'fk_enfermedades_porcinos',
-      column: 'porcino_id',
-      refTable: 'porcinos',
-      preferredRefColumns: ['id_porcino', 'id'],
-      onDelete: 'CASCADE',
-      onUpdate: 'CASCADE'
-    });
-    await ensureForeignKey(conn, {
-      table: 'logs_actividad',
-      constraintName: 'fk_logs_veterinarios',
-      column: 'veterinario_id',
-      refTable: 'veterinarios',
-      preferredRefColumns: ['id_veterinario', 'id'],
-      onDelete: 'SET NULL',
-      onUpdate: 'CASCADE'
-    });
+    // 13. AUTO-MIGRACIÓN AISLADA DE LLAVES FORÁNEAS (con detección dinámica de PK real y try/catch individual)
+    try {
+      await ensureForeignKey(conn, {
+        table: 'usuarios',
+        constraintName: 'fk_usuarios_roles',
+        column: 'idRol',
+        refTable: 'roles',
+        preferredRefColumns: ['id_rol', 'id'],
+        onDelete: 'SET NULL',
+        onUpdate: 'CASCADE'
+      });
+    } catch (err) {
+      console.warn('FK omitida:', err.message);
+    }
 
-    console.log('✓ Auto-migración y normalización en MySQL completadas exitosamente.');
+    try {
+      await ensureForeignKey(conn, {
+        table: 'porcinos',
+        constraintName: 'fk_porcinos_veterinarios',
+        column: 'veterinario_id',
+        refTable: 'veterinarios',
+        preferredRefColumns: ['id', 'id_veterinario'],
+        onDelete: 'SET NULL',
+        onUpdate: 'CASCADE'
+      });
+    } catch (err) {
+      console.warn('FK omitida:', err.message);
+    }
+
+    try {
+      await ensureForeignKey(conn, {
+        table: 'porcinos',
+        constraintName: 'fk_porcinos_corrales',
+        column: 'id_corral',
+        refTable: 'corrales',
+        preferredRefColumns: ['id', 'id_corral'],
+        onDelete: 'SET NULL',
+        onUpdate: 'CASCADE'
+      });
+    } catch (err) {
+      console.warn('FK omitida:', err.message);
+    }
+
+    try {
+      await ensureForeignKey(conn, {
+        table: 'eventos_reproductivos',
+        constraintName: 'fk_eventos_porcinos',
+        column: 'porcino_id',
+        refTable: 'porcinos',
+        preferredRefColumns: ['id', 'id_porcino'],
+        onDelete: 'CASCADE',
+        onUpdate: 'CASCADE'
+      });
+    } catch (err) {
+      console.warn('FK omitida:', err.message);
+    }
+
+    try {
+      await ensureForeignKey(conn, {
+        table: 'vacunacion',
+        constraintName: 'fk_vacunacion_porcinos',
+        column: 'porcino_id',
+        refTable: 'porcinos',
+        preferredRefColumns: ['id', 'id_porcino'],
+        onDelete: 'CASCADE',
+        onUpdate: 'CASCADE'
+      });
+    } catch (err) {
+      console.warn('FK omitida:', err.message);
+    }
+
+    try {
+      await ensureForeignKey(conn, {
+        table: 'enfermedades',
+        constraintName: 'fk_enfermedades_porcinos',
+        column: 'porcino_id',
+        refTable: 'porcinos',
+        preferredRefColumns: ['id', 'id_porcino'],
+        onDelete: 'CASCADE',
+        onUpdate: 'CASCADE'
+      });
+    } catch (err) {
+      console.warn('FK omitida:', err.message);
+    }
+
+    try {
+      await ensureForeignKey(conn, {
+        table: 'logs_actividad',
+        constraintName: 'fk_logs_veterinarios',
+        column: 'veterinario_id',
+        refTable: 'veterinarios',
+        preferredRefColumns: ['id', 'id_veterinario'],
+        onDelete: 'SET NULL',
+        onUpdate: 'CASCADE'
+      });
+    } catch (err) {
+      console.warn('FK omitida:', err.message);
+    }
+
+    cachedSchemaKeys = null;
+    console.log('✓ Auto-migración en MySQL completadas exitosamente.');
     return true;
   } catch (error) {
     console.error('✗ MySQL connection failed:', error.message);
@@ -514,7 +494,7 @@ let dbInitPromise = null;
 
 /**
  * Inicialización perezosa e idempotente para entornos Serverless (Vercel).
- * Valida conexión y normalización de esquema una sola vez por instancia caliente.
+ * Verifica la existencia de las tablas principales sin alterar llaves primarias existentes.
  */
 async function ensureDatabaseReady() {
   if (dbReady) return true;
@@ -522,19 +502,9 @@ async function ensureDatabaseReady() {
     dbInitPromise = (async () => {
       try {
         await pool.execute('SELECT 1 FROM usuarios LIMIT 1');
-        const userPk = await getPrimaryKeyColumn(pool, 'usuarios', ['id_usuario', 'id']);
-        const porcinoPk = await getPrimaryKeyColumn(pool, 'porcinos', ['id_porcino', 'id']);
-        const vetPk = await getPrimaryKeyColumn(pool, 'veterinarios', ['id_veterinario', 'id']);
-        const corralPk = await getPrimaryKeyColumn(pool, 'corrales', ['id_corral', 'id']);
-
-        if (
-          userPk !== 'id_usuario' ||
-          porcinoPk !== 'id_porcino' ||
-          vetPk !== 'id_veterinario' ||
-          corralPk !== 'id_corral'
-        ) {
-          await connectMySQL();
-        }
+        await pool.execute('SELECT id_corral FROM porcinos LIMIT 1');
+        await pool.execute('SELECT id_usuario FROM veterinarios LIMIT 1');
+        await pool.execute('SELECT 1 FROM corrales LIMIT 1');
         dbReady = true;
         return true;
       } catch (err) {
@@ -560,5 +530,6 @@ module.exports = {
   ensureColumn,
   ensureForeignKey,
   getPrimaryKeyColumn,
+  getSchemaKeys,
   getTableColumns
 };
