@@ -12,13 +12,13 @@ let idPorcinoCreado = null;
 
 // TOKENS DE SESIÓN FICTICIOS PARA PRUEBAS (RBAC)
 const tokenAdmin = jwt.sign(
-  { id: 1, nombre: 'Admin Test', email: 'admin@test.com', idRol: 1 },
+  { id: 1, nombre: 'Admin Test', email: 'admin@test.com', idRol: 1, granja_id: 1 },
   JWT_SECRET,
   { expiresIn: '1h' }
 );
 
 const tokenVeterinario = jwt.sign(
-  { id: 888, nombre: 'Dr. Perez', email: 'perez@test.com', idRol: 3 },
+  { id: 888, nombre: 'Dr. Perez', email: 'perez@test.com', idRol: 3, granja_id: 1 },
   JWT_SECRET,
   { expiresIn: '1h' }
 );

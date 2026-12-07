@@ -48,7 +48,6 @@ async function sendWelcomeEmail({ email, nombre, origen = 'formulario' }) {
 
     const mailClient = getTransporter();
 
-    // Plantilla HTML elegante acorde al dark theme de SIGEPOR 2026
     const htmlContent = `
       <div style="background-color: #0b0f19; color: #f8fafc; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 40px 20px; text-align: center;">
         <div style="max-width: 600px; margin: 0 auto; background: #111827; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 16px; padding: 35px 25px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);">
@@ -106,7 +105,66 @@ async function sendWelcomeEmail({ email, nombre, origen = 'formulario' }) {
   }
 }
 
+/**
+ * Enviar recordatorio de vencimiento o suscripción vencida a una granja
+ */
+async function sendSubscriptionReminderEmail({ email, nombreGranja, diasRestantes, fechaFin, estado }) {
+  try {
+    if (!email) return { skipped: true, reason: 'Sin correo' };
+
+    const mailClient = getTransporter();
+    const dias = Number(diasRestantes);
+    const esVencida = dias < 0 || estado === 'vencida';
+    const subject = esVencida
+      ? `SIGEPOR: Tu suscripción de ${nombreGranja} ha vencido`
+      : dias === 0
+        ? `SIGEPOR: Tu suscripción de ${nombreGranja} vence hoy`
+        : `SIGEPOR: Tu suscripción de ${nombreGranja} vence en ${dias} día(s)`;
+
+    const headline = esVencida
+      ? 'Tu suscripción ha vencido'
+      : dias === 0
+        ? 'Tu suscripción vence hoy'
+        : `Tu suscripción vence en ${dias} día(s)`;
+
+    const bodyMessage = esVencida
+      ? `El acceso de escritura de <strong>${nombreGranja}</strong> se encuentra en modo solo lectura desde el <strong>${fechaFin || ''}</strong>. Conservas el 100% de tus datos y puedes exportarlos o renovar tu plan con el administrador.`
+      : `La suscripción de <strong>${nombreGranja}</strong> tiene fecha límite el <strong>${fechaFin || ''}</strong>. Renueva antes del vencimiento para evitar la restricción a modo solo lectura.`;
+
+    const htmlContent = `
+      <div style="background-color: #0b0f19; color: #f8fafc; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 32px 16px;">
+        <div style="max-width: 580px; margin: 0 auto; background: #111827; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 28px;">
+          <h2 style="margin: 0 0 12px 0; color: ${esVencida ? '#f87171' : '#fbbf24'};">${headline}</h2>
+          <p style="color: #cbd5e1; font-size: 15px; line-height: 1.6;">${bodyMessage}</p>
+          <p style="color: #94a3b8; font-size: 13px; margin-top: 20px;">
+            SIGEPOR — Gestión Porcina Multi-Granja
+          </p>
+        </div>
+      </div>
+    `;
+
+    if (!mailClient) {
+      console.warn(`[Nodemailer] SMTP no configurado. Simulación de recordatorio de suscripción (${dias}d) a ${email} (${nombreGranja}).`);
+      return { simulated: true, email };
+    }
+
+    const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@sigepor.com';
+    const info = await mailClient.sendMail({
+      from: `"SIGEPOR Suscripciones" <${senderEmail}>`,
+      to: email,
+      subject,
+      html: htmlContent
+    });
+
+    return { success: true, simulated: false, messageId: info.messageId };
+  } catch (error) {
+    console.error(`[Nodemailer Error] No se pudo enviar recordatorio a ${email}:`, error.message);
+    return { success: false, error: error.message };
+  }
+}
+
 module.exports = {
   sendWelcomeEmail,
+  sendSubscriptionReminderEmail,
   getTransporter
 };

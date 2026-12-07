@@ -1,26 +1,15 @@
-/**
- * Servicio del módulo de usuarios
- * 
- * RESPONSABILIDAD:
- * - Contener la lógica de negocio del módulo de usuarios
- * - Coordinar llamadas al repositorio (users.repository)
- * - Realizar validaciones lógicas complejas (ej: verificar si un correo ya existe)
- * - NO maneja directamente req ni res de HTTP
- * - NO ejecuta SQL directamente
- */
-
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const usersRepository = require('./users.repository');
 const veterinariosRepository = require('../veterinarios/veterinarios.repository');
 const { JWT_SECRET, ROLES } = require('../../middlewares/auth.middleware');
+const { getGranjaId } = require('../../config/tenant');
 
 /**
-  * 🟢 Lógica para: GUARDAR CAMBIOS
-  * Crear un nuevo usuario en el sistema con contraseña encriptada (Bcrypt)
-  */
+ * Crear un nuevo usuario en el sistema con contraseña encriptada (Bcrypt)
+ */
 async function createUser(datosOParam, correoArg, contrasenaArg, idRolArg) {
-  let nombre, correo, usuario, contraseña, idRol, telefono;
+  let nombre, correo, usuario, contraseña, idRol, telefono, granja_id;
 
   if (typeof datosOParam === 'object' && datosOParam !== null) {
     nombre = datosOParam.nombre;
@@ -29,6 +18,7 @@ async function createUser(datosOParam, correoArg, contrasenaArg, idRolArg) {
     contraseña = datosOParam.contraseña;
     idRol = datosOParam.idRol;
     telefono = datosOParam.telefono;
+    granja_id = datosOParam.granja_id;
   } else {
     nombre = datosOParam;
     correo = correoArg;
@@ -36,9 +26,13 @@ async function createUser(datosOParam, correoArg, contrasenaArg, idRolArg) {
     idRol = idRolArg;
   }
 
+  const granjaFinal = granja_id ? Number(granja_id) : getGranjaId();
   const rolDefecto = Number(idRol) || 2;
   const salt = await bcrypt.genSalt(10);
   const hashContrasena = await bcrypt.hash(contraseña, salt);
+  const telefonoSeguro = (telefono !== undefined && telefono !== null && String(telefono).trim() !== '')
+    ? String(telefono).trim()
+    : 'Sin teléfono';
 
   const nuevoUsuario = await usersRepository.createUser({
     nombre,
@@ -46,14 +40,15 @@ async function createUser(datosOParam, correoArg, contrasenaArg, idRolArg) {
     usuario: usuario || (correo ? correo.split('@')[0] : 'user_' + Date.now()),
     contraseña: hashContrasena,
     idRol: rolDefecto,
-    telefono: (telefono !== undefined && telefono !== null && String(telefono).trim() !== '') ? String(telefono).trim() : 'Sin teléfono'
+    telefono: telefonoSeguro,
+    granja_id: granjaFinal
   });
 
-  // Si se registra con rol 3 (Veterinario), sincronizar con la tabla veterinarios
+  // Si se registra con rol 3 (Veterinario), sincronizar con la tabla veterinarios de la misma granja
   if (rolDefecto === 3) {
     try {
       const usuarioDefecto = (correo || '').split('@')[0];
-      const vetExistente = await veterinariosRepository.findByEmailOrUsername(correo, usuarioDefecto);
+      const vetExistente = await veterinariosRepository.findByEmailOrUsername(correo, usuarioDefecto, granjaFinal);
       if (!vetExistente) {
         await veterinariosRepository.createVeterinario({
           nombre,
@@ -61,7 +56,8 @@ async function createUser(datosOParam, correoArg, contrasenaArg, idRolArg) {
           usuario: usuarioDefecto,
           contraseña: hashContrasena,
           fecha_registro: new Date().toISOString().slice(0, 10),
-          activo: 1
+          activo: 1,
+          granja_id: granjaFinal
         });
       }
     } catch (e) {
@@ -73,14 +69,13 @@ async function createUser(datosOParam, correoArg, contrasenaArg, idRolArg) {
 }
 
 /**
- * Lógica para iniciar sesión con Bcrypt y generación de Token JWT (Multi-tabla: Usuarios y Veterinarios)
+ * Lógica para iniciar sesión con Bcrypt y generación de Token JWT (incluye granja_id y es_superadmin)
  */
 async function loginUser(identificador, contraseña) {
   let usuario = await usersRepository.findByEmailOrUsername(identificador);
 
-  // Si no existe en la tabla de usuarios, buscar en la tabla de veterinarios
   if (!usuario) {
-    const vet = await veterinariosRepository.findByEmailOrUsername(identificador, identificador);
+    const vet = await veterinariosRepository.findByEmailOrUsernameUnscoped(identificador, identificador);
     if (vet && Number(vet.activo) !== 0) {
       usuario = {
         id: vet.id,
@@ -89,14 +84,15 @@ async function loginUser(identificador, contraseña) {
         correo: vet.email,
         usuario: vet.usuario,
         contraseña: vet.contraseña,
-        idRol: 3 // Rol Veterinario por defecto
+        idRol: 3,
+        granja_id: vet.granja_id,
+        es_superadmin: false
       };
     }
   }
 
   if (!usuario) return null;
 
-  // Validación de estado activo
   if (usuario.activo !== undefined && (Number(usuario.activo) === 0 || usuario.activo === false)) {
     const error = new Error('Acceso denegado: El usuario se encuentra inactivo en el sistema. Contacte al administrador.');
     error.statusCode = 403;
@@ -109,21 +105,29 @@ async function loginUser(identificador, contraseña) {
   if (contrasenaBD && (contrasenaBD.startsWith('$2a$') || contrasenaBD.startsWith('$2b$'))) {
     passwordMatch = await bcrypt.compare(contraseña, contrasenaBD);
   } else {
-    // Seguridad: Rechazar contraseñas en texto plano
     passwordMatch = false;
   }
 
   if (!passwordMatch) return null;
 
-  const idRolCalculado = usuario.idRol || 2;
+  if (!usuario.granja_id || Number(usuario.granja_id) <= 0) {
+    const error = new Error('Tu cuenta no tiene una granja asignada. Contacta al administrador.');
+    error.statusCode = 401;
+    throw error;
+  }
 
-  // Generación de Token JWT para control de sesión y RBAC
+  const idRolCalculado = usuario.idRol || 2;
+  const granjaId = Number(usuario.granja_id);
+  const esSuperAdmin = Boolean(usuario.es_superadmin);
+
   const tokenPayload = {
     id: usuario.id,
     nombre: usuario.nombre,
     email: usuario.correo || usuario.email,
     idRol: idRolCalculado,
-    rolNombre: ROLES[idRolCalculado] || 'Empleado'
+    rolNombre: ROLES[idRolCalculado] || 'Empleado',
+    granja_id: granjaId,
+    es_superadmin: esSuperAdmin
   };
 
   const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '24h' });
@@ -134,27 +138,20 @@ async function loginUser(identificador, contraseña) {
     ...userClean,
     idRol: idRolCalculado,
     rolNombre: ROLES[idRolCalculado] || 'Empleado',
+    granja_id: granjaId,
+    es_superadmin: esSuperAdmin,
     token
   };
 }
 
-/**
- * Obtener todos los usuarios del sistema
- */
 async function getAllUsers() {
   return await usersRepository.getAllUsers();
 }
 
-/**
- * 🔵 Lógica para: CONSULTAR USUARIO
- */
 async function getUserById(id) {
   return await usersRepository.getUserById(id);
 }
 
-/**
- * 🔵 Lógica para: ACTUALIZAR USUARIO
- */
 async function updateUser(id, datosActualizados) {
   if (datosActualizados.contraseña && !datosActualizados.contraseña.startsWith('$2a$') && !datosActualizados.contraseña.startsWith('$2b$')) {
     const salt = await bcrypt.genSalt(10);
@@ -165,8 +162,9 @@ async function updateUser(id, datosActualizados) {
 
   if (usuarioActualizado && Number(usuarioActualizado.idRol) === 3) {
     try {
+      const granjaId = usuarioActualizado.granja_id || getGranjaId();
       const usuarioDefecto = (usuarioActualizado.correo || '').split('@')[0];
-      const vetExistente = await veterinariosRepository.findByEmailOrUsername(usuarioActualizado.correo, usuarioDefecto);
+      const vetExistente = await veterinariosRepository.findByEmailOrUsername(usuarioActualizado.correo, usuarioDefecto, granjaId);
       if (!vetExistente) {
         await veterinariosRepository.createVeterinario({
           nombre: usuarioActualizado.nombre,
@@ -174,7 +172,8 @@ async function updateUser(id, datosActualizados) {
           usuario: usuarioDefecto,
           contraseña: usuarioActualizado.contraseña,
           fecha_registro: new Date().toISOString().slice(0, 10),
-          activo: 1
+          activo: 1,
+          granja_id: granjaId
         });
       }
     } catch (e) {
@@ -185,22 +184,14 @@ async function updateUser(id, datosActualizados) {
   return usuarioActualizado;
 }
 
-/**
- * Aplicar cambios parciales a un usuario
- */
 async function patchUser(id, camposCambiados) {
   return await usersRepository.patchUser(id, camposCambiados);
 }
 
-/**
- * 🔴 Lógica para: BORRAR USUARIO
- * Eliminar de forma definitiva a un usuario del sistema
- */
 async function deleteUser(id) {
   return await usersRepository.deleteUser(id);
 }
 
-// Exportación única de todas las funciones del servicio
 module.exports = {
   createUser,
   loginUser,

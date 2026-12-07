@@ -1,11 +1,12 @@
 /**
- * Middleware de Autenticación JWT y Control de Acceso por Roles (RBAC)
+ * Middleware de Autenticación JWT, Multi-Tenant Guard y Control de Acceso por Roles (RBAC)
  * SIGEPOR
  */
 
 const jwt = require('jsonwebtoken');
-
 const { jwtSecret } = require('../config/env');
+const { tenantGuard } = require('./tenantGuard');
+
 const JWT_SECRET = jwtSecret || process.env.JWT_SECRET;
 if (!JWT_SECRET) {
   throw new Error('JWT_SECRET no está configurado en el archivo .env');
@@ -20,10 +21,9 @@ const ROLES = {
 };
 
 /**
- * Verificar token JWT de la solicitud
+ * Verificar token JWT de la solicitud y ejecutar tenantGuard
  */
 function verifyToken(req, res, next) {
-  // Las rutas públicas como /login o /health no requieren este middleware en la definición de la ruta
   const authHeader = req.headers['authorization'] || req.headers['x-access-token'];
   let token = null;
 
@@ -33,7 +33,6 @@ function verifyToken(req, res, next) {
     token = authHeader;
   }
 
-  // Si no se proporciona token, rechazar acceso
   if (!token) {
     return res.status(401).json({
       status: 'fail',
@@ -43,11 +42,22 @@ function verifyToken(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
+
+    if (!decoded.granja_id || Number(decoded.granja_id) <= 0) {
+      return res.status(401).json({
+        status: 'fail',
+        message: 'Sesión desactualizada sin granja asignada. Por favor, inicia sesión de nuevo.'
+      });
+    }
+
     req.user = {
       ...decoded,
+      granja_id: Number(decoded.granja_id),
+      es_superadmin: Boolean(decoded.es_superadmin),
       rolNombre: ROLES[decoded.idRol] || 'Usuario'
     };
-    next();
+
+    return tenantGuard(req, res, next);
   } catch (error) {
     return res.status(401).json({
       status: 'fail',

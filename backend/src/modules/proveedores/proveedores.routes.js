@@ -1,15 +1,21 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../../config/mysql');
+const { getGranjaId } = require('../../config/tenant');
+const { verifyToken } = require('../../middlewares/auth.middleware');
 
-// GET: Obtener todos los proveedores
+router.use(verifyToken);
+
+// GET: Obtener todos los proveedores de la granja activa
 router.get('/', async (req, res, next) => {
   try {
+    const granjaId = getGranjaId();
     const [rows] = await pool.execute(`
-      SELECT id, nombre, telefono, email, direccion 
-      FROM proveedores 
+      SELECT id, granja_id, nombre, telefono, email, direccion
+      FROM proveedores
+      WHERE granja_id = ?
       ORDER BY id DESC
-    `);
+    `, [granjaId]);
     return res.status(200).json({
       status: 'success',
       data: rows
@@ -19,9 +25,10 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// POST: Registrar un nuevo proveedor
+// POST: Registrar un nuevo proveedor en la granja activa
 router.post('/', async (req, res, next) => {
   try {
+    const granjaId = getGranjaId();
     const { nombre, telefono, email, direccion } = req.body;
 
     if (!nombre) {
@@ -32,16 +39,17 @@ router.post('/', async (req, res, next) => {
     }
 
     const [result] = await pool.execute(`
-      INSERT INTO proveedores (nombre, telefono, email, direccion)
-      VALUES (?, ?, ?, ?)
+      INSERT INTO proveedores (granja_id, nombre, telefono, email, direccion)
+      VALUES (?, ?, ?, ?, ?)
     `, [
+      granjaId,
       nombre,
       telefono || '',
       email || '',
       direccion || ''
     ]);
 
-    const [nuevo] = await pool.execute('SELECT * FROM proveedores WHERE id = ?', [result.insertId]);
+    const [nuevo] = await pool.execute('SELECT * FROM proveedores WHERE id = ? AND granja_id = ?', [result.insertId, granjaId]);
 
     return res.status(201).json({
       status: 'success',

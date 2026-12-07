@@ -25,7 +25,9 @@ async function login(req, res) {
         email: result.user.email || result.user.correo,
         rol: result.user.idRol,
         idRol: result.user.idRol,
-        rolNombre: result.rol || result.user.rolNombre
+        rolNombre: result.rol || result.user.rolNombre,
+        granja_id: result.user.granja_id,
+        es_superadmin: Boolean(result.user.es_superadmin)
       },
       user: {
         ...result.user,

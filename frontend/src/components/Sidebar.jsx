@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom';
 import { useAuth, ROLES } from '../context/AuthContext';
 
 export const Sidebar = () => {
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
 
   const navItems = [
     {
@@ -71,6 +71,12 @@ export const Sidebar = () => {
       label: 'Gestión Usuarios',
       icon: '👥',
       roles: [ROLES.ADMIN]
+    },
+    {
+      to: '/superadmin',
+      label: 'Granjas y Suscripciones',
+      icon: '🏢',
+      superAdminOnly: true
     }
   ];
 
@@ -88,7 +94,7 @@ export const Sidebar = () => {
       {/* Navegación */}
       <nav className="sidebar-nav">
         {navItems
-          .filter((item) => hasRole(item.roles))
+          .filter((item) => (item.superAdminOnly ? Boolean(user?.es_superadmin) : hasRole(item.roles)))
           .map((item) => (
             <NavLink
               key={item.to}

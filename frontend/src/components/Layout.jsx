@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
+import { SuscripcionBanner } from './SuscripcionBanner';
 import { setGlobalErrorHandler } from '../api/axiosClient';
 import { useNetworkSync } from '../context/NetworkSyncContext';
 
@@ -29,6 +30,7 @@ export const Layout = () => {
       <Sidebar />
       <div className="main-content">
         <Navbar />
+        <SuscripcionBanner />
 
         {syncStatus && (
           <div style={{ padding: '1rem 1.75rem 0' }}>

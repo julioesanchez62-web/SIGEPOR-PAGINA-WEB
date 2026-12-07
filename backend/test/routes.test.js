@@ -7,7 +7,7 @@ const { pool } = require('../src/config/mysql');
 const { JWT_SECRET } = require('../src/middlewares/auth.middleware');
 
 const tokenAdmin = jwt.sign(
-  { id: 1, nombre: 'Admin Test', email: 'admin@test.com', idRol: 1 },
+  { id: 1, nombre: 'Admin Test', email: 'admin@test.com', idRol: 1, granja_id: 1 },
   JWT_SECRET,
   { expiresIn: '1h' }
 );

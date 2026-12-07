@@ -1,4 +1,5 @@
 const { pool, getPrimaryKeyColumn, getTableColumns } = require('../../config/mysql');
+const { getGranjaId } = require('../../config/tenant');
 
 let cachedUserSchema = null;
 
@@ -20,7 +21,13 @@ async function getUserSchema() {
 
   const rolePk = (await getPrimaryKeyColumn(pool, 'roles', ['id_rol', 'id'])) || 'id_rol';
 
-  cachedUserSchema = { idCol, passCol, rolePk };
+  cachedUserSchema = {
+    idCol,
+    passCol,
+    rolePk,
+    hasGranjaId: userCols.length === 0 || userCols.includes('granja_id'),
+    hasEsSuperAdmin: userCols.length === 0 || userCols.includes('es_superadmin')
+  };
   return cachedUserSchema;
 }
 
@@ -38,6 +45,8 @@ function normalizeUserRow(row, includePassword = false) {
     idRol: row.idRol,
     rol_nombre: row.rol_nombre || 'Cliente',
     telefono: row.telefono ?? '',
+    granja_id: row.granja_id !== undefined && row.granja_id !== null ? Number(row.granja_id) : null,
+    es_superadmin: Boolean(Number(row.es_superadmin || 0)),
     fecha_registro: row.fecha_registro,
     activo: row.activo
   };
@@ -51,20 +60,24 @@ function normalizeUserRow(row, includePassword = false) {
 }
 
 /**
- * Buscar usuario por correo o nombre de usuario
+ * Buscar usuario por correo o nombre de usuario (uso en login y OAuth)
  */
-async function findByEmailOrUsername(email, usuario) {
+async function findByEmailOrUsername(email, usuario, granjaId = null) {
   try {
     const emailSeguro = email !== undefined && email !== null ? email : null;
     const usuarioSeguro = usuario !== undefined && usuario !== null ? usuario : null;
     const { rolePk } = await getUserSchema();
 
+    const granjaFilter = granjaId ? 'AND u.granja_id = ?' : '';
+    const params = granjaId ? [emailSeguro, usuarioSeguro, Number(granjaId)] : [emailSeguro, usuarioSeguro];
+
     const [rows] = await pool.execute(
       `SELECT u.*, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre
        FROM usuarios u
        LEFT JOIN roles r ON u.idRol = r.\`${rolePk}\`
-       WHERE u.email = ? OR u.usuario = ? LIMIT 1`,
-      [emailSeguro, usuarioSeguro]
+       WHERE (u.email = ? OR u.usuario = ?) ${granjaFilter}
+       LIMIT 1`,
+      params
     );
     return normalizeUserRow(rows[0], true);
   } catch (error) {
@@ -74,17 +87,33 @@ async function findByEmailOrUsername(email, usuario) {
 }
 
 /**
- * Buscar usuario por ID
+ * Buscar usuario por ID sin filtro de granja (uso interno exclusivo de Passport deserializeUser)
  */
-async function getUserById(id) {
+async function getUserByIdUnscoped(id) {
+  const { idCol, rolePk } = await getUserSchema();
+  const [rows] = await pool.execute(
+    `SELECT u.*, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre
+     FROM usuarios u
+     LEFT JOIN roles r ON u.idRol = r.\`${rolePk}\`
+     WHERE u.\`${idCol}\` = ? LIMIT 1`,
+    [id]
+  );
+  return normalizeUserRow(rows[0], false);
+}
+
+/**
+ * Buscar usuario por ID dentro de la granja activa
+ */
+async function getUserById(id, explicitGranjaId = null) {
   try {
+    const granjaId = explicitGranjaId ? Number(explicitGranjaId) : getGranjaId();
     const { idCol, rolePk } = await getUserSchema();
     const [rows] = await pool.execute(
       `SELECT u.*, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre
        FROM usuarios u
        LEFT JOIN roles r ON u.idRol = r.\`${rolePk}\`
-       WHERE u.\`${idCol}\` = ? LIMIT 1`,
-      [id]
+       WHERE u.\`${idCol}\` = ? AND u.granja_id = ? LIMIT 1`,
+      [id, granjaId]
     );
     return normalizeUserRow(rows[0], false);
   } catch (error) {
@@ -94,16 +123,19 @@ async function getUserById(id) {
 }
 
 /**
- * Obtener todos los usuarios del sistema (con nombre de rol para panel administrativo)
+ * Obtener todos los usuarios de la granja activa
  */
 async function getAllUsers() {
   try {
+    const granjaId = getGranjaId();
     const { idCol, rolePk } = await getUserSchema();
     const [rows] = await pool.execute(
       `SELECT u.*, COALESCE(r.nombre_rol, 'Cliente') AS rol_nombre
        FROM usuarios u
        LEFT JOIN roles r ON u.idRol = r.\`${rolePk}\`
-       ORDER BY u.\`${idCol}\` DESC`
+       WHERE u.granja_id = ?
+       ORDER BY u.\`${idCol}\` DESC`,
+      [granjaId]
     );
     return rows.map((row) => normalizeUserRow(row, false));
   } catch (error) {
@@ -113,11 +145,12 @@ async function getAllUsers() {
 }
 
 /**
- * Crear nuevo usuario en la tabla 'usuarios'
+ * Crear nuevo usuario en la tabla 'usuarios' asignando granja_id
  */
 async function createUser(datos) {
   try {
     const { nombre, correo, email, usuario, contraseña, password, idRol, telefono } = datos;
+    const granjaId = datos.granja_id ? Number(datos.granja_id) : getGranjaId();
     const { passCol } = await getUserSchema();
     const emailFinal = email || correo;
     const usuarioFinal = usuario || (emailFinal ? emailFinal.split('@')[0] : 'user_' + Date.now());
@@ -127,15 +160,16 @@ async function createUser(datos) {
       : 'Sin teléfono';
 
     const [result] = await pool.execute(
-      `INSERT INTO usuarios (nombre, email, usuario, \`${passCol}\`, idRol, telefono, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, NOW(), 1)`,
-      [nombre, emailFinal, usuarioFinal, passwordFinal, idRol || 4, telefonoFinal]
+      `INSERT INTO usuarios (granja_id, nombre, email, usuario, \`${passCol}\`, idRol, telefono, fecha_registro, activo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), 1)`,
+      [granjaId, nombre, emailFinal, usuarioFinal, passwordFinal, idRol || 4, telefonoFinal]
     );
 
     if (!result || !result.insertId) {
       throw new Error('La base de datos no pudo generar un ID válido para el nuevo registro.');
     }
 
-    return await getUserById(result.insertId);
+    return await getUserById(result.insertId, granjaId);
   } catch (error) {
     console.error('Error en createUser:', error.message);
     throw error;
@@ -143,17 +177,18 @@ async function createUser(datos) {
 }
 
 /**
- * Actualizar usuario completo (Maneja PUT completo)
+ * Actualizar usuario completo (Maneja PUT completo dentro de la granja activa)
  */
 async function updateUser(id, datos) {
   try {
+    const granjaId = getGranjaId();
     const { nombre, correo, email, contraseña, password, idRol, telefono } = datos;
     const { idCol, passCol } = await getUserSchema();
     const emailFinal = email || correo;
     const passwordFinal = contraseña || password;
     let telefono_db;
     if (telefono === undefined) {
-      const existing = await getUserById(id);
+      const existing = await getUserById(id, granjaId);
       telefono_db = (existing && existing.telefono !== undefined && existing.telefono !== null && String(existing.telefono).trim() !== '')
         ? String(existing.telefono).trim()
         : 'Sin teléfono';
@@ -165,17 +200,17 @@ async function updateUser(id, datos) {
 
     if (passwordFinal) {
       await pool.execute(
-        `UPDATE usuarios SET nombre = ?, email = ?, \`${passCol}\` = ?, idRol = ?, telefono = ? WHERE \`${idCol}\` = ?`,
-        [nombre, emailFinal, passwordFinal, idRol, telefono_db, id]
+        `UPDATE usuarios SET nombre = ?, email = ?, \`${passCol}\` = ?, idRol = ?, telefono = ? WHERE \`${idCol}\` = ? AND granja_id = ?`,
+        [nombre, emailFinal, passwordFinal, idRol, telefono_db, id, granjaId]
       );
     } else {
       await pool.execute(
-        `UPDATE usuarios SET nombre = ?, email = ?, idRol = ?, telefono = ? WHERE \`${idCol}\` = ?`,
-        [nombre, emailFinal, idRol, telefono_db, id]
+        `UPDATE usuarios SET nombre = ?, email = ?, idRol = ?, telefono = ? WHERE \`${idCol}\` = ? AND granja_id = ?`,
+        [nombre, emailFinal, idRol, telefono_db, id, granjaId]
       );
     }
 
-    return await getUserById(id);
+    return await getUserById(id, granjaId);
   } catch (error) {
     console.error('Error en repository.updateUser (PUT):', error.message);
     throw error;
@@ -183,12 +218,21 @@ async function updateUser(id, datos) {
 }
 
 /**
- * Actualización parcial (Maneja PATCH dinámico)
+ * Actualización parcial (Maneja PATCH dinámico).
+ * NUNCA permite modificar granja_id ni es_superadmin.
  */
 async function patchUser(id, camposCambiados) {
   try {
+    const granjaId = getGranjaId();
     const { idCol, passCol } = await getUserSchema();
     const mapped = { ...camposCambiados };
+
+    // Blindaje estricto multi-tenant: prohibido mutar granja_id, es_superadmin o PK
+    delete mapped.granja_id;
+    delete mapped.es_superadmin;
+    delete mapped.id;
+    delete mapped.id_usuario;
+
     if (mapped.telefono !== undefined) {
       mapped.telefono = (mapped.telefono !== null && String(mapped.telefono).trim() !== '')
         ? String(mapped.telefono).trim()
@@ -203,16 +247,16 @@ async function patchUser(id, camposCambiados) {
     }
 
     const keys = Object.keys(mapped);
-    if (keys.length === 0) return await getUserById(id);
+    if (keys.length === 0) return await getUserById(id, granjaId);
 
     const asignaciones = keys.map((key) => `\`${key}\` = ?`).join(', ');
     const valores = Object.values(mapped);
-    valores.push(id);
+    valores.push(id, granjaId);
 
-    const sql = `UPDATE usuarios SET ${asignaciones} WHERE \`${idCol}\` = ?`;
+    const sql = `UPDATE usuarios SET ${asignaciones} WHERE \`${idCol}\` = ? AND granja_id = ?`;
     await pool.execute(sql, valores);
 
-    return await getUserById(id);
+    return await getUserById(id, granjaId);
   } catch (error) {
     console.error('Error en repository.patchUser (PATCH):', error.message);
     throw error;
@@ -220,12 +264,13 @@ async function patchUser(id, camposCambiados) {
 }
 
 /**
- * Eliminar usuario por ID
+ * Eliminar usuario por ID dentro de la granja activa
  */
 async function deleteUser(id) {
   try {
+    const granjaId = getGranjaId();
     const { idCol } = await getUserSchema();
-    await pool.execute(`DELETE FROM usuarios WHERE \`${idCol}\` = ?`, [id]);
+    await pool.execute(`DELETE FROM usuarios WHERE \`${idCol}\` = ? AND granja_id = ?`, [id, granjaId]);
     return true;
   } catch (error) {
     console.error('Error en deleteUser:', error.message);
@@ -236,6 +281,7 @@ async function deleteUser(id) {
 module.exports = {
   findByEmailOrUsername,
   getUserById,
+  getUserByIdUnscoped,
   createUser,
   getAllUsers,
   updateUser,

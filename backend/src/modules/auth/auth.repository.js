@@ -16,6 +16,8 @@ async function findUserByEmail(identificador) {
     ...user,
     id_usuario: normalizedId,
     id: normalizedId,
+    granja_id: user.granja_id !== undefined && user.granja_id !== null ? Number(user.granja_id) : null,
+    es_superadmin: Boolean(Number(user.es_superadmin || 0)),
     contraseña: normalizedPassword,
     password: normalizedPassword
   };

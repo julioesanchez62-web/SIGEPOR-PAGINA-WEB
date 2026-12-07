@@ -80,7 +80,8 @@ async function createUser(req, res, next) {
       usuario: usuarioCustom,
       contraseña,
       idRol: rolFinal,
-      telefono: telefono_db
+      telefono: telefono_db,
+      granja_id: req.user?.granja_id || 1
     });
 
     // Enviar correo de bienvenida asíncrono con plantilla de SIGEPOR 2026
@@ -138,7 +139,9 @@ async function login(req, res, next) {
         email: usuarioValido.email || usuarioValido.correo,
         rol: usuarioValido.idRol,
         idRol: usuarioValido.idRol,
-        rolNombre: usuarioValido.rolNombre
+        rolNombre: usuarioValido.rolNombre,
+        granja_id: usuarioValido.granja_id,
+        es_superadmin: Boolean(usuarioValido.es_superadmin)
       },
       data: {
         id: usuarioValido.id,
@@ -146,6 +149,8 @@ async function login(req, res, next) {
         email: usuarioValido.email || usuarioValido.correo,
         idRol: usuarioValido.idRol,
         rolNombre: usuarioValido.rolNombre,
+        granja_id: usuarioValido.granja_id,
+        es_superadmin: Boolean(usuarioValido.es_superadmin),
         token: usuarioValido.token
       },
       user: usuarioValido
@@ -217,7 +222,8 @@ async function updateUser(req, res, next) {
       usuario,
       contraseña,
       idRol,
-      telefono: telefono_db
+      telefono: telefono_db,
+      granja_id: req.user?.granja_id || 1
     });
     
     return res.status(200).json({

@@ -71,6 +71,8 @@ export const AuthProvider = ({ children }) => {
       nombre: userData.nombre || identificador,
       email: userData.email || userData.correo,
       idRol: roleId,
+      granja_id: userData.granja_id ? Number(userData.granja_id) : 1,
+      es_superadmin: Boolean(userData.es_superadmin),
       rolNombre: ROLE_NAMES[roleId] || userData.rolNombre || 'Empleado'
     };
 

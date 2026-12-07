@@ -1,4 +1,5 @@
 const { pool, getSchemaKeys, getTableColumns } = require('../../config/mysql');
+const { getGranjaId } = require('../../config/tenant');
 
 let cachedPesajesCols = null;
 async function getPesajesSchema() {
@@ -26,20 +27,20 @@ async function getPesajesSchema() {
 /**
  * Sincronizar el campo peso en la tabla porcinos con el pesaje más reciente
  */
-async function syncPorcinoUltimoPeso(connection, porcinoId, porcinoPk) {
+async function syncPorcinoUltimoPeso(connection, porcinoId, porcinoPk, granjaId) {
   const [latest] = await connection.execute(
     `SELECT peso_kg
      FROM pesajes
-     WHERE porcino_id = ?
+     WHERE porcino_id = ? AND granja_id = ?
      ORDER BY fecha_pesaje DESC, id DESC
      LIMIT 1`,
-    [porcinoId]
+    [porcinoId, granjaId]
   );
 
   if (latest.length > 0) {
     await connection.execute(
-      `UPDATE porcinos SET peso = ? WHERE \`${porcinoPk}\` = ?`,
-      [Number(latest[0].peso_kg), porcinoId]
+      `UPDATE porcinos SET peso = ? WHERE \`${porcinoPk}\` = ? AND granja_id = ?`,
+      [Number(latest[0].peso_kg), porcinoId, granjaId]
     );
   }
 }
@@ -48,6 +49,7 @@ async function syncPorcinoUltimoPeso(connection, porcinoId, porcinoPk) {
  * Obtener pesajes con cálculo de GDP usando función de ventana LAG()
  */
 async function getPesajes(porcinoId = null) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk } = await getSchemaKeys();
   const { notesCol, userCol } = await getPesajesSchema();
   const notesSelect = notesCol
@@ -58,7 +60,7 @@ async function getPesajes(porcinoId = null) {
     : 'NULL AS registrado_por';
 
   const whereClause = porcinoId ? 'WHERE calc.porcino_id = ?' : '';
-  const params = porcinoId ? [Number(porcinoId)] : [];
+  const params = porcinoId ? [granjaId, Number(porcinoId)] : [granjaId];
 
   const [rows] = await pool.execute(
     `SELECT
@@ -103,14 +105,15 @@ async function getPesajes(porcinoId = null) {
          ps.peso_kg,
          ${notesSelect}
          ${userSelect},
-         LAG(ps.peso_kg) OVER (PARTITION BY ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC) AS peso_anterior,
-         LAG(ps.fecha_pesaje) OVER (PARTITION BY ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC) AS fecha_anterior,
+         LAG(ps.peso_kg) OVER (PARTITION BY ps.granja_id, ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC) AS peso_anterior,
+         LAG(ps.fecha_pesaje) OVER (PARTITION BY ps.granja_id, ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC) AS fecha_anterior,
          DATEDIFF(
            ps.fecha_pesaje,
-           LAG(ps.fecha_pesaje) OVER (PARTITION BY ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC)
+           LAG(ps.fecha_pesaje) OVER (PARTITION BY ps.granja_id, ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC)
          ) AS dias_transcurridos
        FROM pesajes ps
-       INNER JOIN porcinos p ON ps.porcino_id = p.\`${porcinoPk}\`
+       INNER JOIN porcinos p ON ps.porcino_id = p.\`${porcinoPk}\` AND p.granja_id = ps.granja_id
+       WHERE ps.granja_id = ?
      ) calc
      ${whereClause}
      ORDER BY calc.fecha_pesaje DESC, calc.id DESC`,
@@ -121,6 +124,7 @@ async function getPesajes(porcinoId = null) {
 }
 
 async function getPesajeById(id) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk } = await getSchemaKeys();
   const { notesCol, userCol } = await getPesajesSchema();
   const notesSelect = notesCol
@@ -141,15 +145,16 @@ async function getPesajeById(id) {
        ${notesSelect}
        ${userSelect}
      FROM pesajes ps
-     INNER JOIN porcinos p ON ps.porcino_id = p.\`${porcinoPk}\`
-     WHERE ps.id = ?
+     INNER JOIN porcinos p ON ps.porcino_id = p.\`${porcinoPk}\` AND p.granja_id = ps.granja_id
+     WHERE ps.id = ? AND ps.granja_id = ?
      LIMIT 1`,
-    [Number(id)]
+    [Number(id), granjaId]
   );
   return rows[0] || null;
 }
 
 async function createPesaje(datos) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk } = await getSchemaKeys();
   const { notesCol, userCol } = await getPesajesSchema();
   const { porcino_id, fecha_pesaje, peso_kg, notas, observaciones, registrado_por } = datos;
@@ -162,17 +167,17 @@ async function createPesaje(datos) {
     await connection.beginTransaction();
 
     const [porcinos] = await connection.execute(
-      `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? LIMIT 1`,
-      [porcinoIdNum]
+      `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? AND granja_id = ? LIMIT 1`,
+      [porcinoIdNum, granjaId]
     );
     if (porcinos.length === 0) {
-      const err = new Error(`El porcino con ID ${porcinoIdNum} no existe.`);
+      const err = new Error(`El porcino con ID ${porcinoIdNum} no existe en esta granja.`);
       err.statusCode = 404;
       throw err;
     }
 
-    const cols = ['porcino_id', 'fecha_pesaje', 'peso_kg'];
-    const vals = [porcinoIdNum, fecha_pesaje, pesoNum];
+    const cols = ['granja_id', 'porcino_id', 'fecha_pesaje', 'peso_kg'];
+    const vals = [granjaId, porcinoIdNum, fecha_pesaje, pesoNum];
     if (notesCol) {
       cols.push(notesCol);
       vals.push(textoNota ? String(textoNota).trim() : null);
@@ -190,7 +195,7 @@ async function createPesaje(datos) {
       vals
     );
 
-    await syncPorcinoUltimoPeso(connection, porcinoIdNum, porcinoPk);
+    await syncPorcinoUltimoPeso(connection, porcinoIdNum, porcinoPk, granjaId);
     await connection.commit();
 
     const todos = await getPesajes(porcinoIdNum);
@@ -209,6 +214,7 @@ async function createPesaje(datos) {
 }
 
 async function deletePesaje(id) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk } = await getSchemaKeys();
   const pesajeId = Number(id);
   const connection = await pool.getConnection();
@@ -217,8 +223,8 @@ async function deletePesaje(id) {
     await connection.beginTransaction();
 
     const [existing] = await connection.execute(
-      'SELECT id, porcino_id FROM pesajes WHERE id = ? LIMIT 1',
-      [pesajeId]
+      'SELECT id, porcino_id FROM pesajes WHERE id = ? AND granja_id = ? LIMIT 1',
+      [pesajeId, granjaId]
     );
     if (existing.length === 0) {
       const err = new Error(`El pesaje #${pesajeId} no existe.`);
@@ -227,8 +233,8 @@ async function deletePesaje(id) {
     }
 
     const porcinoId = existing[0].porcino_id;
-    await connection.execute('DELETE FROM pesajes WHERE id = ?', [pesajeId]);
-    await syncPorcinoUltimoPeso(connection, porcinoId, porcinoPk);
+    await connection.execute('DELETE FROM pesajes WHERE id = ? AND granja_id = ?', [pesajeId, granjaId]);
+    await syncPorcinoUltimoPeso(connection, porcinoId, porcinoPk, granjaId);
     await connection.commit();
     return true;
   } catch (error) {

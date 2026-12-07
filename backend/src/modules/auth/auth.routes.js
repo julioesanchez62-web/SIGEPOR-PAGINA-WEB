@@ -40,7 +40,7 @@ router.get('/google/callback', (req, res, next) => {
 
     // Generar token JWT para la sesión
     const token = jwt.sign(
-      { id: user.id, idRol: user.idRol || 2, usuario: user.usuario, correo: user.correo || user.email },
+      { id: user.id, idRol: user.idRol || 2, usuario: user.usuario, correo: user.correo || user.email, granja_id: Number(user.granja_id || 1), es_superadmin: Boolean(user.es_superadmin) },
       JWT_SECRET,
       { expiresIn: '8h' }
     );
@@ -72,7 +72,7 @@ router.get('/facebook/callback', (req, res, next) => {
     }
 
     const token = jwt.sign(
-      { id: user.id, idRol: user.idRol || 2, usuario: user.usuario, correo: user.correo || user.email },
+      { id: user.id, idRol: user.idRol || 2, usuario: user.usuario, correo: user.correo || user.email, granja_id: Number(user.granja_id || 1), es_superadmin: Boolean(user.es_superadmin) },
       JWT_SECRET,
       { expiresIn: '8h' }
     );

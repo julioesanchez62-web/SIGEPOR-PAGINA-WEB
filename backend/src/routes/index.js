@@ -15,25 +15,29 @@ const reportesRoutes = require('../modules/reportes/reportes.routes');
 const usersController = require('../modules/users/users.controller');
 const authController = require('../modules/auth/auth.controller');
 
+const { pool, getPrimaryKeyColumn } = require('../config/mysql');
+const { verifyToken } = require('../middlewares/auth.middleware');
+const { getGranjaId } = require('../config/tenant');
+
 /* ==========================================================================
    1. RUTAS DE COMPROBACIÓN (HEALTH)
    ========================================================================== */
 router.get(['/health', '/api/health'], (req, res) => res.json({ status: 'ok', message: 'SIGEPOR backend is running' }));
-router.get('/perfil', usersController.getProfile);
+router.get(['/perfil', '/api/perfil'], verifyToken, usersController.getProfile);
 router.post(['/api/recuperar-password', '/recuperar-password'], authController.recuperarPassword);
 
 /* ==========================================================================
    2. MONTAJE DE MÓDULOS DEL SISTEMA (Soporta prefijos con /api y sin /api)
    ========================================================================== */
 
-// --- ENDPOINT PÚBLICO / SELECTORES PARA SELECTS DESPLEGABLES ---
-const { pool, getPrimaryKeyColumn } = require('../config/mysql');
-
-router.get(['/api/porcinos_lista', '/porcinos_lista'], async (req, res, next) => {
+// --- ENDPOINT DE SELECTORES PARA SELECTS DESPLEGABLES (Aislados por granja) ---
+router.get(['/api/porcinos_lista', '/porcinos_lista'], verifyToken, async (req, res, next) => {
   try {
+    const granjaId = getGranjaId();
     const porcinoPk = (await getPrimaryKeyColumn(pool, 'porcinos', ['id_porcino', 'id'])) || 'id_porcino';
     const [rows] = await pool.query(
-      `SELECT \`${porcinoPk}\` AS id_porcino, \`${porcinoPk}\` AS id, identificacion, raza, estado_salud FROM porcinos ORDER BY identificacion ASC`
+      `SELECT \`${porcinoPk}\` AS id_porcino, \`${porcinoPk}\` AS id, identificacion, raza, estado_salud FROM porcinos WHERE granja_id = ? ORDER BY identificacion ASC`,
+      [granjaId]
     );
     res.json(rows);
   } catch (error) {
@@ -41,16 +45,15 @@ router.get(['/api/porcinos_lista', '/porcinos_lista'], async (req, res, next) =>
   }
 });
 
-// Middleware JWT para endpoints protegidos
-const { verifyToken } = require('../middlewares/auth.middleware');
-
 // Endpoint para lista de veterinarios (usado en selects como logs_actividad y porcinos)
 router.get(['/api/veterinarios_lista', '/veterinarios_lista'], verifyToken, async (req, res, next) => {
   try {
+    const granjaId = getGranjaId();
     // 1. Consultar tabla veterinarios detectando PK real (id_veterinario o id)
     const vetPk = (await getPrimaryKeyColumn(pool, 'veterinarios', ['id_veterinario', 'id'])) || 'id_veterinario';
     const [vets] = await pool.query(
-      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, nombre, email, usuario FROM veterinarios WHERE activo = 1 ORDER BY nombre ASC`
+      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, nombre, email, usuario FROM veterinarios WHERE granja_id = ? AND activo = 1 ORDER BY nombre ASC`,
+      [granjaId]
     );
 
     if (vets && vets.length > 0) {
@@ -60,7 +63,8 @@ router.get(['/api/veterinarios_lista', '/veterinarios_lista'], verifyToken, asyn
     // 2. Si no hay registros en la tabla veterinarios, consultar usuarios con rol Veterinario (idRol = 3)
     const userPk = (await getPrimaryKeyColumn(pool, 'usuarios', ['id_usuario', 'id'])) || 'id_usuario';
     const [userVets] = await pool.query(
-      `SELECT \`${userPk}\` AS id_usuario, \`${userPk}\` AS id, \`${userPk}\` AS id_veterinario, nombre, email, usuario FROM usuarios WHERE idRol = 3 AND activo = 1 ORDER BY nombre ASC`
+      `SELECT \`${userPk}\` AS id_usuario, \`${userPk}\` AS id, \`${userPk}\` AS id_veterinario, nombre, email, usuario FROM usuarios WHERE granja_id = ? AND idRol = 3 AND activo = 1 ORDER BY nombre ASC`,
+      [granjaId]
     );
 
     return res.json(userVets || []);
@@ -72,8 +76,10 @@ router.get(['/api/veterinarios_lista', '/veterinarios_lista'], verifyToken, asyn
 // Endpoint para lista de proveedores (usado en selects como inventarios y compras)
 router.get(['/api/proveedores_lista', '/proveedores_lista'], verifyToken, async (req, res, next) => {
   try {
+    const granjaId = getGranjaId();
     const [rows] = await pool.query(
-      'SELECT id, nombre AS nombre_proveedor, telefono, email, direccion FROM proveedores ORDER BY nombre ASC'
+      'SELECT id, nombre AS nombre_proveedor, telefono, email, direccion FROM proveedores WHERE granja_id = ? ORDER BY nombre ASC',
+      [granjaId]
     );
     return res.json(rows || []);
   } catch (error) {
@@ -151,11 +157,22 @@ router.use('/ciclos', ciclosRoutes);
 router.use('/api/alimentacion', alimentacionRoutes);
 router.use('/alimentacion', alimentacionRoutes);
 
+// --- MÓDULO MULTI-GRANJA Y SUSCRIPCIONES ---
+const granjasRoutes = require('../modules/granjas/granjas.routes');
+const suscripcionRoutes = require('../modules/granjas/suscripcion.routes');
+const granjasService = require('../modules/granjas/granjas.service');
+
+router.use('/api/granjas', granjasRoutes);
+router.use('/granjas', granjasRoutes);
+
+router.use('/api/suscripcion', suscripcionRoutes);
+router.use('/suscripcion', suscripcionRoutes);
+
 /**
  * POST /api/sync
  * Endpoint funcional para recibir lotes de sincronización desde IndexedDB (PWA)
  */
-router.post('/sync', async (req, res) => {
+router.post(['/sync', '/api/sync'], verifyToken, async (req, res) => {
   try {
     const { registros } = req.body;
 
@@ -166,7 +183,7 @@ router.post('/sync', async (req, res) => {
       });
     }
 
-    console.log(`[PWA SYNC] Lote de ${registros.length} registros procesado con éxito.`);
+    console.log(`[PWA SYNC] Granja ${getGranjaId()}: lote de ${registros.length} registros procesado con éxito.`);
 
     return res.status(200).json({
       status: 'success',
@@ -183,24 +200,15 @@ router.post('/sync', async (req, res) => {
 
 /**
  * GET /api/reportes/exportar
- * Endpoint funcional para la descarga de reportes del hato en formato JSON
+ * Endpoint funcional para la descarga de reportes del hato en formato JSON (aislado por granja)
  */
-router.get('/reportes/exportar', async (req, res) => {
+router.get(['/reportes/exportar', '/api/reportes/exportar'], verifyToken, async (req, res) => {
   try {
-    const datosHato = {
-      porcinos: [
-        { id: 1, identificacion: 'RFID-1024', peso: 115.5, estado_salud: 'saludable' }
-      ],
-      vacunas: [
-        { id: 1, porcino_id: 1, nombre_vacuna: 'Parvovirus', estado: 'Aplicada' }
-      ],
-      alimentacion: [
-        { id: 1, tipo_alimento: 'Concentrado', cantidad: 250.00 }
-      ]
-    };
+    const granjaId = getGranjaId();
+    const datosHato = await granjasService.exportarDatosGranja(granjaId);
 
     res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', 'attachment; filename=reporte_hato_sigepor.json');
+    res.setHeader('Content-Disposition', `attachment; filename=reporte_hato_granja_${granjaId}_sigepor.json`);
 
     return res.status(200).json(datosHato);
   } catch (error) {

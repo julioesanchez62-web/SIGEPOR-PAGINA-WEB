@@ -1,9 +1,5 @@
-/**
- * Repository del módulo de veterinarios
- * Soporta dinámicamente llaves primarias 'id' e 'id_veterinario'.
- */
-
 const { pool, getSchemaKeys } = require('../../config/mysql');
+const { getGranjaId } = require('../../config/tenant');
 
 function normalizeVetRow(row) {
   if (!row) return null;
@@ -16,15 +12,18 @@ function normalizeVetRow(row) {
 }
 
 /**
- * Obtener todos los veterinarios registrados
+ * Obtener todos los veterinarios de la granja activa
  */
 async function getAllVeterinarios() {
   try {
+    const granjaId = getGranjaId();
     const { veterinarios: vetPk } = await getSchemaKeys();
     const [rows] = await pool.execute(
-      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, id_usuario, nombre, email, usuario, DATE_FORMAT(fecha_registro, '%Y-%m-%d') AS fecha_registro, activo
+      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, granja_id, id_usuario, nombre, email, usuario, DATE_FORMAT(fecha_registro, '%Y-%m-%d') AS fecha_registro, activo
        FROM veterinarios
-       ORDER BY \`${vetPk}\` ASC`
+       WHERE granja_id = ?
+       ORDER BY \`${vetPk}\` ASC`,
+      [granjaId]
     );
     return rows;
   } catch (error) {
@@ -34,17 +33,18 @@ async function getAllVeterinarios() {
 }
 
 /**
- * Obtener veterinario por su ID
+ * Obtener veterinario por su ID dentro de la granja activa
  */
-async function getVeterinarioById(id) {
+async function getVeterinarioById(id, explicitGranjaId = null) {
   try {
+    const granjaId = explicitGranjaId ? Number(explicitGranjaId) : getGranjaId();
     const { veterinarios: vetPk } = await getSchemaKeys();
     const [rows] = await pool.execute(
-      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, id_usuario, nombre, email, usuario, DATE_FORMAT(fecha_registro, '%Y-%m-%d') AS fecha_registro, activo
+      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, granja_id, id_usuario, nombre, email, usuario, DATE_FORMAT(fecha_registro, '%Y-%m-%d') AS fecha_registro, activo
        FROM veterinarios
-       WHERE \`${vetPk}\` = ?
+       WHERE \`${vetPk}\` = ? AND granja_id = ?
        LIMIT 1`,
-      [id]
+      [id, granjaId]
     );
     return normalizeVetRow(rows[0]);
   } catch (error) {
@@ -54,18 +54,36 @@ async function getVeterinarioById(id) {
 }
 
 /**
- * Buscar veterinario por email o nombre de usuario
+ * Buscar veterinario por email o nombre de usuario sin filtro de granja (uso exclusivo en login)
  */
-async function findByEmailOrUsername(email, usuario) {
+async function findByEmailOrUsernameUnscoped(email, usuario) {
+  const { veterinarios: vetPk } = await getSchemaKeys();
+  const [rows] = await pool.execute(
+    `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, granja_id, id_usuario, nombre, email, usuario, contraseña, DATE_FORMAT(fecha_registro, '%Y-%m-%d') AS fecha_registro, activo
+     FROM veterinarios
+     WHERE (LOWER(TRIM(email)) = LOWER(TRIM(?)) AND ? != '')
+        OR (LOWER(TRIM(usuario)) = LOWER(TRIM(?)) AND ? != '')
+     LIMIT 1`,
+    [email || '', email || '', usuario || '', usuario || '']
+  );
+  return normalizeVetRow(rows[0]);
+}
+
+/**
+ * Buscar veterinario por email o nombre de usuario dentro de la granja activa
+ */
+async function findByEmailOrUsername(email, usuario, explicitGranjaId = null) {
   try {
+    const granjaId = explicitGranjaId ? Number(explicitGranjaId) : getGranjaId();
     const { veterinarios: vetPk } = await getSchemaKeys();
     const [rows] = await pool.execute(
-      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, id_usuario, nombre, email, usuario, contraseña, DATE_FORMAT(fecha_registro, '%Y-%m-%d') AS fecha_registro, activo
+      `SELECT \`${vetPk}\` AS id_veterinario, \`${vetPk}\` AS id, granja_id, id_usuario, nombre, email, usuario, contraseña, DATE_FORMAT(fecha_registro, '%Y-%m-%d') AS fecha_registro, activo
        FROM veterinarios
-       WHERE (LOWER(TRIM(email)) = LOWER(TRIM(?)) AND ? != '')
-          OR (LOWER(TRIM(usuario)) = LOWER(TRIM(?)) AND ? != '')
+       WHERE granja_id = ?
+         AND ((LOWER(TRIM(email)) = LOWER(TRIM(?)) AND ? != '')
+           OR (LOWER(TRIM(usuario)) = LOWER(TRIM(?)) AND ? != ''))
        LIMIT 1`,
-      [email || '', email || '', usuario || '', usuario || '']
+      [granjaId, email || '', email || '', usuario || '', usuario || '']
     );
     return normalizeVetRow(rows[0]);
   } catch (error) {
@@ -75,10 +93,11 @@ async function findByEmailOrUsername(email, usuario) {
 }
 
 /**
- * Crear un nuevo veterinario
+ * Crear un nuevo veterinario asignando granja_id
  */
 async function createVeterinario(datos) {
   try {
+    const granjaId = datos.granja_id ? Number(datos.granja_id) : getGranjaId();
     const { veterinarios: vetPk } = await getSchemaKeys();
     const { id, id_veterinario, id_usuario, nombre, email, usuario, contraseña, fecha_registro, activo } = datos;
     const targetId = id_veterinario || id;
@@ -87,19 +106,19 @@ async function createVeterinario(datos) {
 
     if (targetId && Number(targetId) > 0) {
       await pool.execute(
-        `INSERT INTO veterinarios (\`${vetPk}\`, id_usuario, nombre, email, usuario, contraseña, fecha_registro, activo)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [Number(targetId), id_usuario || null, nombre, email, usuario, contraseña, fecha, estadoActivo]
+        `INSERT INTO veterinarios (\`${vetPk}\`, granja_id, id_usuario, nombre, email, usuario, contraseña, fecha_registro, activo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [Number(targetId), granjaId, id_usuario || null, nombre, email, usuario, contraseña, fecha, estadoActivo]
       );
-      return await getVeterinarioById(Number(targetId));
+      return await getVeterinarioById(Number(targetId), granjaId);
     }
 
     const [res] = await pool.execute(
-      `INSERT INTO veterinarios (id_usuario, nombre, email, usuario, contraseña, fecha_registro, activo)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id_usuario || null, nombre, email, usuario, contraseña, fecha, estadoActivo]
+      `INSERT INTO veterinarios (granja_id, id_usuario, nombre, email, usuario, contraseña, fecha_registro, activo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [granjaId, id_usuario || null, nombre, email, usuario, contraseña, fecha, estadoActivo]
     );
-    return await getVeterinarioById(res.insertId);
+    return await getVeterinarioById(res.insertId, granjaId);
   } catch (error) {
     console.error('❌ Error en createVeterinario:', error.message);
     throw error;
@@ -107,10 +126,11 @@ async function createVeterinario(datos) {
 }
 
 /**
- * Actualizar datos de un veterinario existente
+ * Actualizar datos de un veterinario existente dentro de la granja activa
  */
 async function updateVeterinario(id, datos) {
   try {
+    const granjaId = getGranjaId();
     const { veterinarios: vetPk } = await getSchemaKeys();
     const { id_usuario, nombre, email, usuario, contraseña, fecha_registro, activo } = datos;
     const estadoActivo = activo !== undefined && activo !== null ? Number(activo) : 1;
@@ -120,19 +140,19 @@ async function updateVeterinario(id, datos) {
       await pool.execute(
         `UPDATE veterinarios
          SET id_usuario = COALESCE(?, id_usuario), nombre = ?, email = ?, usuario = ?, contraseña = ?, fecha_registro = ?, activo = ?
-         WHERE \`${vetPk}\` = ?`,
-        [id_usuario || null, nombre, email, usuario, contraseña, fecha, estadoActivo, id]
+         WHERE \`${vetPk}\` = ? AND granja_id = ?`,
+        [id_usuario || null, nombre, email, usuario, contraseña, fecha, estadoActivo, id, granjaId]
       );
     } else {
       await pool.execute(
         `UPDATE veterinarios
          SET id_usuario = COALESCE(?, id_usuario), nombre = ?, email = ?, usuario = ?, fecha_registro = ?, activo = ?
-         WHERE \`${vetPk}\` = ?`,
-        [id_usuario || null, nombre, email, usuario, fecha, estadoActivo, id]
+         WHERE \`${vetPk}\` = ? AND granja_id = ?`,
+        [id_usuario || null, nombre, email, usuario, fecha, estadoActivo, id, granjaId]
       );
     }
 
-    return await getVeterinarioById(id);
+    return await getVeterinarioById(id, granjaId);
   } catch (error) {
     console.error('❌ Error en updateVeterinario:', error.message);
     throw error;
@@ -140,14 +160,15 @@ async function updateVeterinario(id, datos) {
 }
 
 /**
- * Eliminar un veterinario por su ID
+ * Eliminar un veterinario por su ID dentro de la granja activa
  */
 async function deleteVeterinario(id) {
   try {
+    const granjaId = getGranjaId();
     const { veterinarios: vetPk } = await getSchemaKeys();
     const [result] = await pool.execute(
-      `DELETE FROM veterinarios WHERE \`${vetPk}\` = ?`,
-      [id]
+      `DELETE FROM veterinarios WHERE \`${vetPk}\` = ? AND granja_id = ?`,
+      [id, granjaId]
     );
     return result.affectedRows > 0;
   } catch (error) {
@@ -160,6 +181,7 @@ module.exports = {
   getAllVeterinarios,
   getVeterinarioById,
   findByEmailOrUsername,
+  findByEmailOrUsernameUnscoped,
   createVeterinario,
   updateVeterinario,
   deleteVeterinario

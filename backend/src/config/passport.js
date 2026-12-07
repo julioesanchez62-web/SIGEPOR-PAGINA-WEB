@@ -19,7 +19,7 @@ passport.serializeUser((user, done) => {
 
 passport.deserializeUser(async (id, done) => {
   try {
-    const user = await usersRepository.getUserById(id);
+    const user = await usersRepository.getUserByIdUnscoped(id);
     done(null, user);
   } catch (err) {
     done(err, null);
@@ -51,7 +51,8 @@ async function processSocialUser({ provider, profileId, email, displayName }) {
       usuario: generatedUsername,
       contraseña: randomPassword,
       idRol: 2, // Rol Empleado / Operador por defecto
-      telefono: null
+      telefono: null,
+      granja_id: 1
     });
 
     user = {
@@ -59,7 +60,9 @@ async function processSocialUser({ provider, profileId, email, displayName }) {
       nombre: cleanDisplayName,
       correo: finalEmail,
       usuario: generatedUsername,
-      idRol: 2
+      idRol: 2,
+      granja_id: Number(createdUser.granja_id || 1),
+      es_superadmin: Boolean(createdUser.es_superadmin)
     };
 
     // Enviar correo de bienvenida asíncrono

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { ROLES } from './context/AuthContext';
+import { ROLES, useAuth } from './context/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { Layout } from './components/Layout';
 import { WhatsappSupportButton } from './components/WhatsappSupportButton';
@@ -18,6 +18,16 @@ import { InventarioPage } from './pages/InventarioPage';
 import { VeterinariosPage } from './pages/VeterinariosPage';
 import { ReportesPage } from './pages/ReportesPage';
 import { UsuariosPage } from './pages/UsuariosPage';
+import { SuperAdminPage } from './pages/SuperAdminPage';
+
+function SuperAdminRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user?.es_superadmin) {
+    return <Navigate to="/unauthorized" replace />;
+  }
+  return children;
+}
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
@@ -146,6 +156,16 @@ export function App() {
             <ProtectedRoute allowedRoles={[ROLES.ADMIN]}>
               <UsuariosPage />
             </ProtectedRoute>
+          }
+        />
+
+        {/* Control de Acceso Denegado (403) */}
+        <Route
+          path="superadmin"
+          element={
+            <SuperAdminRoute>
+              <SuperAdminPage />
+            </SuperAdminRoute>
           }
         />
 

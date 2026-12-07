@@ -32,7 +32,7 @@ test('GET /api/porcinos con token inválido debe retornar 401', async () => {
 
 test('GET /api/users con token de rol Empleado (idRol: 2) debe retornar 403 Forbidden por RBAC', async () => {
   const tokenEmpleado = jwt.sign(
-    { id: 999, nombre: 'Empleado Test', email: 'emp@test.com', idRol: 2 },
+    { id: 999, nombre: 'Empleado Test', email: 'emp@test.com', idRol: 2, granja_id: 1 },
     JWT_SECRET,
     { expiresIn: '1h' }
   );
@@ -47,7 +47,7 @@ test('GET /api/users con token de rol Empleado (idRol: 2) debe retornar 403 Forb
 
 test('GET /api/porcinos con token de Administrador (idRol: 1) pasa autenticación con 200', async () => {
   const tokenAdmin = jwt.sign(
-    { id: 1, nombre: 'Admin Test', email: 'admin@test.com', idRol: 1 },
+    { id: 1, nombre: 'Admin Test', email: 'admin@test.com', idRol: 1, granja_id: 1 },
     JWT_SECRET,
     { expiresIn: '1h' }
   );
@@ -63,7 +63,7 @@ test('GET /api/porcinos con token de Administrador (idRol: 1) pasa autenticació
 
 test('GET /api/veterinarios con token de rol Veterinario (idRol: 3) debe retornar 403 Forbidden por RBAC', async () => {
   const tokenVeterinario = jwt.sign(
-    { id: 888, nombre: 'Dr. Perez', email: 'perez@test.com', idRol: 3 },
+    { id: 888, nombre: 'Dr. Perez', email: 'perez@test.com', idRol: 3, granja_id: 1 },
     JWT_SECRET,
     { expiresIn: '1h' }
   );

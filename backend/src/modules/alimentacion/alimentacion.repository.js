@@ -1,4 +1,5 @@
 const { pool, getSchemaKeys, getTableColumns } = require('../../config/mysql');
+const { getGranjaId } = require('../../config/tenant');
 
 let cachedInsumosCols = null;
 async function getInsumosSchema() {
@@ -62,10 +63,11 @@ async function getMovimientosSchema() {
   return cachedMovCols;
 }
 
-async function insertMovimiento(connection, { insumoId, tipo, cantidad, costoUnitario, referencia, usuarioId }) {
+async function insertMovimiento(connection, { granjaId, insumoId, tipo, cantidad, costoUnitario, referencia, usuarioId }) {
   const { userCol, refCol, hasCostoUnit } = await getMovimientosSchema();
-  const cols = ['insumo_id', 'tipo', 'cantidad'];
-  const vals = [insumoId, tipo, cantidad];
+  const resolvedGranjaId = granjaId || getGranjaId();
+  const cols = ['granja_id', 'insumo_id', 'tipo', 'cantidad'];
+  const vals = [resolvedGranjaId, insumoId, tipo, cantidad];
 
   if (hasCostoUnit) {
     cols.push('costo_unitario');
@@ -86,6 +88,7 @@ async function insertMovimiento(connection, { insumoId, tipo, cantidad, costoUni
 }
 
 async function getAllInsumos() {
+  const granjaId = getGranjaId();
   const { hasCategoria, unitCol, hasStockMin, hasCostoUnit, hasProveedorId, hasActivo } = await getInsumosSchema();
 
   const selectCols = [
@@ -101,20 +104,22 @@ async function getAllInsumos() {
     hasStockMin ? 'CASE WHEN i.stock_actual <= i.stock_minimo THEN 1 ELSE 0 END AS stock_bajo' : '0 AS stock_bajo'
   ];
 
-  const provJoin = hasProveedorId ? 'LEFT JOIN proveedores pr ON i.proveedor_id = pr.id' : '';
-  const whereActivo = hasActivo ? 'WHERE i.activo = 1' : '';
+  const provJoin = hasProveedorId ? 'LEFT JOIN proveedores pr ON i.proveedor_id = pr.id AND pr.granja_id = i.granja_id' : '';
+  const whereClause = hasActivo ? 'WHERE i.granja_id = ? AND i.activo = 1' : 'WHERE i.granja_id = ?';
 
   const [rows] = await pool.execute(
     `SELECT ${selectCols.join(', ')}
      FROM insumos i
      ${provJoin}
-     ${whereActivo}
-     ORDER BY i.nombre ASC`
+     ${whereClause}
+     ORDER BY i.nombre ASC`,
+    [granjaId]
   );
   return rows;
 }
 
 async function createInsumo(datos) {
+  const granjaId = getGranjaId();
   const { hasCategoria, unitCol, hasStockMin, hasCostoUnit, hasProveedorId, hasActivo } = await getInsumosSchema();
   const { nombre, categoria, unidad_medida, stock_actual, stock_minimo, costo_unitario, proveedor_id, usuario_id } = datos;
   const stockIni = Number(stock_actual || 0);
@@ -124,8 +129,20 @@ async function createInsumo(datos) {
   try {
     await connection.beginTransaction();
 
-    const cols = ['nombre', 'stock_actual'];
-    const vals = [String(nombre).trim(), stockIni];
+    if (hasProveedorId && proveedor_id) {
+      const [provs] = await connection.execute(
+        'SELECT id FROM proveedores WHERE id = ? AND granja_id = ? LIMIT 1',
+        [Number(proveedor_id), granjaId]
+      );
+      if (provs.length === 0) {
+        const err = new Error(`El proveedor #${proveedor_id} no existe en esta granja.`);
+        err.statusCode = 404;
+        throw err;
+      }
+    }
+
+    const cols = ['granja_id', 'nombre', 'stock_actual'];
+    const vals = [granjaId, String(nombre).trim(), stockIni];
 
     if (hasCategoria) {
       cols.push('categoria');
@@ -162,6 +179,7 @@ async function createInsumo(datos) {
 
     if (stockIni > 0) {
       await insertMovimiento(connection, {
+        granjaId,
         insumoId: res.insertId,
         tipo: 'Entrada',
         cantidad: stockIni,
@@ -176,6 +194,11 @@ async function createInsumo(datos) {
     return insumos.find((i) => Number(i.id) === Number(res.insertId)) || { id: res.insertId, nombre };
   } catch (error) {
     await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') {
+      const dupErr = new Error('Ya existe un insumo con ese nombre en esta granja.');
+      dupErr.statusCode = 409;
+      throw dupErr;
+    }
     throw error;
   } finally {
     connection.release();
@@ -183,6 +206,7 @@ async function createInsumo(datos) {
 }
 
 async function registrarEntradaStock(insumoId, datos) {
+  const granjaId = getGranjaId();
   const { hasCostoUnit } = await getInsumosSchema();
   const idNum = Number(insumoId);
   const cantidadNum = Number(datos.cantidad);
@@ -196,8 +220,8 @@ async function registrarEntradaStock(insumoId, datos) {
 
     const costoSelect = hasCostoUnit ? ', costo_unitario' : '';
     const [rows] = await connection.execute(
-      `SELECT id, nombre, stock_actual${costoSelect} FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE`,
-      [idNum]
+      `SELECT id, nombre, stock_actual${costoSelect} FROM insumos WHERE id = ? AND granja_id = ? LIMIT 1 FOR UPDATE`,
+      [idNum, granjaId]
     );
     if (rows.length === 0) {
       const err = new Error(`El insumo #${idNum} no existe.`);
@@ -212,17 +236,18 @@ async function registrarEntradaStock(insumoId, datos) {
         `UPDATE insumos
          SET stock_actual = stock_actual + ?,
              costo_unitario = ?
-         WHERE id = ?`,
-        [cantidadNum, costoFinal, idNum]
+         WHERE id = ? AND granja_id = ?`,
+        [cantidadNum, costoFinal, idNum, granjaId]
       );
     } else {
       await connection.execute(
-        'UPDATE insumos SET stock_actual = stock_actual + ? WHERE id = ?',
-        [cantidadNum, idNum]
+        'UPDATE insumos SET stock_actual = stock_actual + ? WHERE id = ? AND granja_id = ?',
+        [cantidadNum, idNum, granjaId]
       );
     }
 
     await insertMovimiento(connection, {
+      granjaId,
       insumoId: idNum,
       tipo: 'Entrada',
       cantidad: cantidadNum,
@@ -243,15 +268,16 @@ async function registrarEntradaStock(insumoId, datos) {
 }
 
 async function getMovimientos(insumoId = null) {
+  const granjaId = getGranjaId();
   const { usuarios: userPk } = await getSchemaKeys();
   const { unitCol } = await getInsumosSchema();
   const { dateCol, userCol, refCol, hasCostoUnit } = await getMovimientosSchema();
 
-  const whereClause = insumoId ? 'WHERE m.insumo_id = ?' : '';
-  const params = insumoId ? [Number(insumoId)] : [];
+  const whereClause = insumoId ? 'WHERE m.granja_id = ? AND m.insumo_id = ?' : 'WHERE m.granja_id = ?';
+  const params = insumoId ? [granjaId, Number(insumoId)] : [granjaId];
 
   const unitSelect = unitCol ? `i.\`${unitCol}\` AS unidad_medida,` : "'kg' AS unidad_medida,";
-  const userJoin = userCol ? `LEFT JOIN usuarios u ON m.\`${userCol}\` = u.\`${userPk}\`` : '';
+  const userJoin = userCol ? `LEFT JOIN usuarios u ON m.\`${userCol}\` = u.\`${userPk}\` AND u.granja_id = m.granja_id` : '';
   const userSelect = userCol
     ? `m.\`${userCol}\` AS usuario_id, u.nombre AS usuario_nombre`
     : 'NULL AS usuario_id, NULL AS usuario_nombre';
@@ -272,7 +298,7 @@ async function getMovimientos(insumoId = null) {
        ${refSelect}
        ${userSelect}
      FROM movimientos_insumos m
-     INNER JOIN insumos i ON m.insumo_id = i.id
+     INNER JOIN insumos i ON m.insumo_id = i.id AND i.granja_id = m.granja_id
      ${userJoin}
      ${whereClause}
      ORDER BY m.\`${dateCol}\` DESC, m.id DESC
@@ -283,6 +309,7 @@ async function getMovimientos(insumoId = null) {
 }
 
 async function getAllSuministros() {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk, usuarios: userPk } = await getSchemaKeys();
   const { unitCol } = await getInsumosSchema();
   const alimSchema = await getAlimentacionSchema();
@@ -303,10 +330,10 @@ async function getAllSuministros() {
   ];
 
   const joins = [
-    alimSchema.hasIdInsumo ? 'LEFT JOIN insumos i ON a.id_insumo = i.id' : '',
-    alimSchema.hasIdLote ? 'LEFT JOIN lotes l ON a.id_lote = l.id' : '',
-    alimSchema.hasIdPorcino ? `LEFT JOIN porcinos p ON a.id_porcino = p.\`${porcinoPk}\`` : '',
-    alimSchema.hasIdUsuario ? `LEFT JOIN usuarios u ON a.id_usuario = u.\`${userPk}\`` : ''
+    alimSchema.hasIdInsumo ? 'LEFT JOIN insumos i ON a.id_insumo = i.id AND i.granja_id = a.granja_id' : '',
+    alimSchema.hasIdLote ? 'LEFT JOIN lotes l ON a.id_lote = l.id AND l.granja_id = a.granja_id' : '',
+    alimSchema.hasIdPorcino ? `LEFT JOIN porcinos p ON a.id_porcino = p.\`${porcinoPk}\` AND p.granja_id = a.granja_id` : '',
+    alimSchema.hasIdUsuario ? `LEFT JOIN usuarios u ON a.id_usuario = u.\`${userPk}\` AND u.granja_id = a.granja_id` : ''
   ].filter(Boolean).join('\n     ');
 
   const [rows] = await pool.execute(
@@ -314,7 +341,9 @@ async function getAllSuministros() {
        ${selectParts.join(',\n       ')}
      FROM alimentacion a
      ${joins}
-     ORDER BY a.fecha_suministro DESC, a.id DESC`
+     WHERE a.granja_id = ?
+     ORDER BY a.fecha_suministro DESC, a.id DESC`,
+    [granjaId]
   );
   return rows;
 }
@@ -323,6 +352,7 @@ async function getAllSuministros() {
  * Registrar suministro de alimentación con descuento atómico FOR UPDATE en insumos
  */
 async function createSuministro(datos) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
   const { hasCostoUnit, hasProveedorId } = await getInsumosSchema();
   const alimSchema = await getAlimentacionSchema();
@@ -346,21 +376,21 @@ async function createSuministro(datos) {
 
     const costoSelect = hasCostoUnit ? 'i.costo_unitario' : '0 AS costo_unitario';
     const provSelect = hasProveedorId ? 'pr.nombre AS proveedor_nombre' : 'NULL AS proveedor_nombre';
-    const provJoin = hasProveedorId ? 'LEFT JOIN proveedores pr ON i.proveedor_id = pr.id' : '';
+    const provJoin = hasProveedorId ? 'LEFT JOIN proveedores pr ON i.proveedor_id = pr.id AND pr.granja_id = i.granja_id' : '';
 
     // Bloqueo pesimista FOR UPDATE para evitar condiciones de carrera sobre el stock
     const [insumos] = await connection.execute(
       `SELECT i.id, i.nombre, i.stock_actual, ${costoSelect}, ${provSelect}
        FROM insumos i
        ${provJoin}
-       WHERE i.id = ?
+       WHERE i.id = ? AND i.granja_id = ?
        LIMIT 1
        FOR UPDATE`,
-      [insumoId]
+      [insumoId, granjaId]
     );
 
     if (insumos.length === 0) {
-      const err = new Error(`El insumo #${insumoId} no existe.`);
+      const err = new Error(`El insumo #${insumoId} no existe en esta granja.`);
       err.statusCode = 404;
       throw err;
     }
@@ -377,27 +407,32 @@ async function createSuministro(datos) {
     }
 
     let corralNombre = datos.corral ? String(datos.corral).trim() : '';
-    if (loteId && !corralNombre) {
+    if (loteId) {
       const [lotes] = await connection.execute(
-        `SELECT c.nombre AS corral_nombre
+        `SELECT l.id, c.nombre AS corral_nombre
          FROM lotes l
-         LEFT JOIN corrales c ON l.corral_id = c.\`${corralPk}\`
-         WHERE l.id = ?
+         LEFT JOIN corrales c ON l.corral_id = c.\`${corralPk}\` AND c.granja_id = l.granja_id
+         WHERE l.id = ? AND l.granja_id = ?
          LIMIT 1`,
-        [loteId]
+        [loteId, granjaId]
       );
-      if (lotes.length > 0 && lotes[0].corral_nombre) {
+      if (lotes.length === 0) {
+        const err = new Error(`El lote #${loteId} no existe en esta granja.`);
+        err.statusCode = 404;
+        throw err;
+      }
+      if (!corralNombre && lotes[0].corral_nombre) {
         corralNombre = lotes[0].corral_nombre;
       }
     }
 
     if (porcinoId) {
       const [porcs] = await connection.execute(
-        `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? LIMIT 1`,
-        [porcinoId]
+        `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? AND granja_id = ? LIMIT 1`,
+        [porcinoId, granjaId]
       );
       if (porcs.length === 0) {
-        const err = new Error(`El porcino con ID ${porcinoId} no existe.`);
+        const err = new Error(`El porcino con ID ${porcinoId} no existe en esta granja.`);
         err.statusCode = 404;
         throw err;
       }
@@ -413,13 +448,13 @@ async function createSuministro(datos) {
 
     // Descontar stock
     await connection.execute(
-      'UPDATE insumos SET stock_actual = stock_actual - ? WHERE id = ?',
-      [cantidad, insumoId]
+      'UPDATE insumos SET stock_actual = stock_actual - ? WHERE id = ? AND granja_id = ?',
+      [cantidad, insumoId, granjaId]
     );
 
     // Insertar suministro respetando columnas existentes
-    const insertCols = ['tipo_alimento', 'cantidad', 'fecha_suministro'];
-    const insertVals = [insumo.nombre, cantidad, fechaSuministro];
+    const insertCols = ['granja_id', 'tipo_alimento', 'cantidad', 'fecha_suministro'];
+    const insertVals = [granjaId, insumo.nombre, cantidad, fechaSuministro];
 
     if (alimSchema.hasIdInsumo) { insertCols.push('id_insumo'); insertVals.push(insumoId); }
     if (alimSchema.hasIdLote) { insertCols.push('id_lote'); insertVals.push(loteId); }
@@ -439,6 +474,7 @@ async function createSuministro(datos) {
 
     // Registrar movimiento de salida
     await insertMovimiento(connection, {
+      granjaId,
       insumoId,
       tipo: 'Salida',
       cantidad,
@@ -462,6 +498,7 @@ async function createSuministro(datos) {
  * Eliminar suministro devolviendo el stock descontado de forma atómica
  */
 async function deleteSuministro(id, usuarioId = null) {
+  const granjaId = getGranjaId();
   const { hasCostoUnit } = await getInsumosSchema();
   const suministroId = Number(id);
   const connection = await pool.getConnection();
@@ -470,8 +507,8 @@ async function deleteSuministro(id, usuarioId = null) {
     await connection.beginTransaction();
 
     const [rows] = await connection.execute(
-      'SELECT * FROM alimentacion WHERE id = ? LIMIT 1 FOR UPDATE',
-      [suministroId]
+      'SELECT * FROM alimentacion WHERE id = ? AND granja_id = ? LIMIT 1 FOR UPDATE',
+      [suministroId, granjaId]
     );
     if (rows.length === 0) {
       const err = new Error(`El suministro #${suministroId} no existe.`);
@@ -485,17 +522,18 @@ async function deleteSuministro(id, usuarioId = null) {
     if (registro.id_insumo && cantidad > 0) {
       const costoSelect = hasCostoUnit ? ', costo_unitario' : '';
       const [insumos] = await connection.execute(
-        `SELECT id${costoSelect} FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE`,
-        [registro.id_insumo]
+        `SELECT id${costoSelect} FROM insumos WHERE id = ? AND granja_id = ? LIMIT 1 FOR UPDATE`,
+        [registro.id_insumo, granjaId]
       );
 
       if (insumos.length > 0) {
         await connection.execute(
-          'UPDATE insumos SET stock_actual = stock_actual + ? WHERE id = ?',
-          [cantidad, registro.id_insumo]
+          'UPDATE insumos SET stock_actual = stock_actual + ? WHERE id = ? AND granja_id = ?',
+          [cantidad, registro.id_insumo, granjaId]
         );
 
         await insertMovimiento(connection, {
+          granjaId,
           insumoId: registro.id_insumo,
           tipo: 'Entrada',
           cantidad,
@@ -506,7 +544,7 @@ async function deleteSuministro(id, usuarioId = null) {
       }
     }
 
-    await connection.execute('DELETE FROM alimentacion WHERE id = ?', [suministroId]);
+    await connection.execute('DELETE FROM alimentacion WHERE id = ? AND granja_id = ?', [suministroId, granjaId]);
     await connection.commit();
     return true;
   } catch (error) {
@@ -521,6 +559,7 @@ async function deleteSuministro(id, usuarioId = null) {
  * Editar insumo y ajustar stock disponible registrando movimiento 'Ajuste' en Kardex
  */
 async function updateInsumo(id, datos) {
+  const granjaId = getGranjaId();
   const { unitCol, hasStockMin, hasCostoUnit, hasProveedorId } = await getInsumosSchema();
   const idNum = Number(id);
   const connection = await pool.getConnection();
@@ -529,13 +568,25 @@ async function updateInsumo(id, datos) {
     await connection.beginTransaction();
 
     const [rows] = await connection.execute(
-      'SELECT * FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE',
-      [idNum]
+      'SELECT * FROM insumos WHERE id = ? AND granja_id = ? LIMIT 1 FOR UPDATE',
+      [idNum, granjaId]
     );
     if (rows.length === 0) {
       const err = new Error(`El insumo #${idNum} no existe.`);
       err.statusCode = 404;
       throw err;
+    }
+
+    if (hasProveedorId && datos.proveedor_id) {
+      const [provs] = await connection.execute(
+        'SELECT id FROM proveedores WHERE id = ? AND granja_id = ? LIMIT 1',
+        [Number(datos.proveedor_id), granjaId]
+      );
+      if (provs.length === 0) {
+        const err = new Error(`El proveedor #${datos.proveedor_id} no existe en esta granja.`);
+        err.statusCode = 404;
+        throw err;
+      }
     }
 
     const curr = rows[0];
@@ -575,9 +626,9 @@ async function updateInsumo(id, datos) {
       params.push(datos.proveedor_id ? Number(datos.proveedor_id) : null);
     }
 
-    params.push(idNum);
+    params.push(idNum, granjaId);
     await connection.execute(
-      `UPDATE insumos SET ${setClauses.join(', ')} WHERE id = ?`,
+      `UPDATE insumos SET ${setClauses.join(', ')} WHERE id = ? AND granja_id = ?`,
       params
     );
 
@@ -586,6 +637,7 @@ async function updateInsumo(id, datos) {
       const signo = delta > 0 ? `+${delta.toFixed(2)}` : delta.toFixed(2);
       const motivo = datos.motivo_ajuste ? ` (${String(datos.motivo_ajuste).trim()})` : '';
       await insertMovimiento(connection, {
+        granjaId,
         insumoId: idNum,
         tipo: 'Ajuste',
         cantidad: Math.abs(delta),
@@ -615,6 +667,7 @@ async function updateInsumo(id, datos) {
  * Eliminar insumo (definitivo si no tiene suministros asociados; desactivar o informar si tiene historial)
  */
 async function deleteInsumo(id) {
+  const granjaId = getGranjaId();
   const { hasActivo } = await getInsumosSchema();
   const alimSchema = await getAlimentacionSchema();
   const idNum = Number(id);
@@ -624,8 +677,8 @@ async function deleteInsumo(id) {
     await connection.beginTransaction();
 
     const [rows] = await connection.execute(
-      'SELECT id, nombre FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE',
-      [idNum]
+      'SELECT id, nombre FROM insumos WHERE id = ? AND granja_id = ? LIMIT 1 FOR UPDATE',
+      [idNum, granjaId]
     );
     if (rows.length === 0) {
       const err = new Error(`El insumo #${idNum} no existe.`);
@@ -636,15 +689,15 @@ async function deleteInsumo(id) {
     let countSuministros = 0;
     if (alimSchema.hasIdInsumo) {
       const [cntRows] = await connection.execute(
-        'SELECT COUNT(*) AS cnt FROM alimentacion WHERE id_insumo = ?',
-        [idNum]
+        'SELECT COUNT(*) AS cnt FROM alimentacion WHERE id_insumo = ? AND granja_id = ?',
+        [idNum, granjaId]
       );
       countSuministros = Number(cntRows[0]?.cnt || 0);
     }
 
     if (countSuministros > 0) {
       if (hasActivo) {
-        await connection.execute('UPDATE insumos SET activo = 0 WHERE id = ?', [idNum]);
+        await connection.execute('UPDATE insumos SET activo = 0 WHERE id = ? AND granja_id = ?', [idNum, granjaId]);
         await connection.commit();
         return {
           softDeleted: true,
@@ -658,8 +711,8 @@ async function deleteInsumo(id) {
       throw err;
     }
 
-    await connection.execute('DELETE FROM movimientos_insumos WHERE insumo_id = ?', [idNum]);
-    await connection.execute('DELETE FROM insumos WHERE id = ?', [idNum]);
+    await connection.execute('DELETE FROM movimientos_insumos WHERE insumo_id = ? AND granja_id = ?', [idNum, granjaId]);
+    await connection.execute('DELETE FROM insumos WHERE id = ? AND granja_id = ?', [idNum, granjaId]);
     await connection.commit();
     return {
       softDeleted: false,

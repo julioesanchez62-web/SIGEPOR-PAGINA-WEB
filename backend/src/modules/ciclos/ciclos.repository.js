@@ -1,4 +1,5 @@
 const { pool, getSchemaKeys, getTableColumns } = require('../../config/mysql');
+const { getGranjaId } = require('../../config/tenant');
 
 let cachedPorcinoHasCorral = null;
 async function porcinoHasIdCorral() {
@@ -48,6 +49,7 @@ function addDaysISO(dateStr, days) {
 }
 
 async function getAllCiclos(estado = null) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
   const hasCorral = await porcinoHasIdCorral();
   const { partoCol, notesCol, hasDestete, hasNacidosVivos, hasNacidosMuertos, hasDestetados } = await getCiclosSchema();
@@ -56,7 +58,7 @@ async function getAllCiclos(estado = null) {
     ? 'p.id_corral, c.nombre AS corral_nombre,'
     : 'NULL AS id_corral, NULL AS corral_nombre,';
   const corralJoin = hasCorral
-    ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\``
+    ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\` AND c.granja_id = p.granja_id`
     : '';
   const partoSelect = partoCol
     ? `DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto, DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto_real,`
@@ -73,8 +75,8 @@ async function getAllCiclos(estado = null) {
     hasDestetados ? 'cr.destetados' : '0 AS destetados'
   ].join(', ');
 
-  const whereClause = estado ? 'WHERE cr.estado = ?' : '';
-  const params = estado ? [estado] : [];
+  const whereClause = estado ? 'WHERE cr.granja_id = ? AND cr.estado = ?' : 'WHERE cr.granja_id = ?';
+  const params = estado ? [granjaId, estado] : [granjaId];
 
   const [rows] = await pool.execute(
     `SELECT
@@ -98,8 +100,8 @@ async function getAllCiclos(estado = null) {
        DATEDIFF(CURDATE(), cr.fecha_servicio) AS dias_gestacion,
        DATEDIFF(cr.fecha_probable_parto, CURDATE()) AS dias_para_parto
      FROM ciclos_reproductivos cr
-     INNER JOIN porcinos p ON cr.porcino_id = p.\`${porcinoPk}\`
-     LEFT JOIN porcinos v ON cr.verraco_id = v.\`${porcinoPk}\`
+     INNER JOIN porcinos p ON cr.porcino_id = p.\`${porcinoPk}\` AND p.granja_id = cr.granja_id
+     LEFT JOIN porcinos v ON cr.verraco_id = v.\`${porcinoPk}\` AND v.granja_id = cr.granja_id
      ${corralJoin}
      ${whereClause}
      ORDER BY cr.fecha_servicio DESC, cr.id DESC`,
@@ -110,6 +112,7 @@ async function getAllCiclos(estado = null) {
 }
 
 async function getCicloById(id) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
   const hasCorral = await porcinoHasIdCorral();
   const { partoCol, notesCol, hasDestete, hasNacidosVivos, hasNacidosMuertos, hasDestetados } = await getCiclosSchema();
@@ -118,7 +121,7 @@ async function getCicloById(id) {
     ? 'p.id_corral, c.nombre AS corral_nombre,'
     : 'NULL AS id_corral, NULL AS corral_nombre,';
   const corralJoin = hasCorral
-    ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\``
+    ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\` AND c.granja_id = p.granja_id`
     : '';
   const partoSelect = partoCol
     ? `DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto, DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto_real,`
@@ -156,24 +159,25 @@ async function getCicloById(id) {
        DATEDIFF(CURDATE(), cr.fecha_servicio) AS dias_gestacion,
        DATEDIFF(cr.fecha_probable_parto, CURDATE()) AS dias_para_parto
      FROM ciclos_reproductivos cr
-     INNER JOIN porcinos p ON cr.porcino_id = p.\`${porcinoPk}\`
-     LEFT JOIN porcinos v ON cr.verraco_id = v.\`${porcinoPk}\`
+     INNER JOIN porcinos p ON cr.porcino_id = p.\`${porcinoPk}\` AND p.granja_id = cr.granja_id
+     LEFT JOIN porcinos v ON cr.verraco_id = v.\`${porcinoPk}\` AND v.granja_id = cr.granja_id
      ${corralJoin}
-     WHERE cr.id = ?
+     WHERE cr.id = ? AND cr.granja_id = ?
      LIMIT 1`,
-    [Number(id)]
+    [Number(id), granjaId]
   );
   return rows[0] || null;
 }
 
 async function getAlertasParto(diasVentana = 15) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
   const hasCorral = await porcinoHasIdCorral();
   const corralSelect = hasCorral
     ? 'p.id_corral, c.nombre AS corral_nombre,'
     : 'NULL AS id_corral, NULL AS corral_nombre,';
   const corralJoin = hasCorral
-    ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\``
+    ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\` AND c.granja_id = p.granja_id`
     : '';
   const dias = Math.max(0, Number(diasVentana) || 15);
 
@@ -199,19 +203,21 @@ async function getAlertasParto(diasVentana = 15) {
          ELSE 'En ventana'
        END AS nivel_alerta
      FROM ciclos_reproductivos cr
-     INNER JOIN porcinos p ON cr.porcino_id = p.\`${porcinoPk}\`
-     LEFT JOIN porcinos v ON cr.verraco_id = v.\`${porcinoPk}\`
+     INNER JOIN porcinos p ON cr.porcino_id = p.\`${porcinoPk}\` AND p.granja_id = cr.granja_id
+     LEFT JOIN porcinos v ON cr.verraco_id = v.\`${porcinoPk}\` AND v.granja_id = cr.granja_id
      ${corralJoin}
-     WHERE cr.estado IN ('Gestante', 'Servida')
+     WHERE cr.granja_id = ?
+       AND cr.estado IN ('Gestante', 'Servida')
        AND DATEDIFF(cr.fecha_probable_parto, CURDATE()) <= ?
      ORDER BY cr.fecha_probable_parto ASC, cr.id ASC`,
-    [dias]
+    [granjaId, dias]
   );
 
   return rows;
 }
 
 async function createCiclo(datos) {
+  const granjaId = getGranjaId();
   const { porcinos: porcinoPk } = await getSchemaKeys();
   const { notesCol } = await getCiclosSchema();
   const porcinoId = Number(datos.porcino_id || datos.id_porcino);
@@ -227,11 +233,11 @@ async function createCiclo(datos) {
     await connection.beginTransaction();
 
     const [madres] = await connection.execute(
-      `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? LIMIT 1`,
-      [porcinoId]
+      `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? AND granja_id = ? LIMIT 1`,
+      [porcinoId, granjaId]
     );
     if (madres.length === 0) {
-      const err = new Error(`La cerda con ID ${porcinoId} no existe.`);
+      const err = new Error(`La cerda con ID ${porcinoId} no existe en esta granja.`);
       err.statusCode = 404;
       throw err;
     }
@@ -243,18 +249,18 @@ async function createCiclo(datos) {
         throw err;
       }
       const [verracos] = await connection.execute(
-        `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? LIMIT 1`,
-        [verracoId]
+        `SELECT \`${porcinoPk}\` AS id_porcino FROM porcinos WHERE \`${porcinoPk}\` = ? AND granja_id = ? LIMIT 1`,
+        [verracoId, granjaId]
       );
       if (verracos.length === 0) {
-        const err = new Error(`El verraco con ID ${verracoId} no existe.`);
+        const err = new Error(`El verraco con ID ${verracoId} no existe en esta granja.`);
         err.statusCode = 404;
         throw err;
       }
     }
 
-    const cols = ['porcino_id', 'verraco_id', 'tipo_servicio', 'fecha_servicio', 'fecha_probable_parto', 'estado'];
-    const vals = [porcinoId, verracoId, tipoServicio, fechaServicio, fechaProbableParto, 'Gestante'];
+    const cols = ['granja_id', 'porcino_id', 'verraco_id', 'tipo_servicio', 'fecha_servicio', 'fecha_probable_parto', 'estado'];
+    const vals = [granjaId, porcinoId, verracoId, tipoServicio, fechaServicio, fechaProbableParto, 'Gestante'];
     if (notesCol) {
       cols.push(notesCol);
       vals.push(notaTrim);
@@ -271,9 +277,10 @@ async function createCiclo(datos) {
     // Espejo en tabla histórica eventos_reproductivos
     await connection.execute(
       `INSERT INTO eventos_reproductivos
-       (porcino_id, tipo_evento, fecha_evento, fecha_probable_parto, lechones_nacidos, observaciones)
-       VALUES (?, ?, ?, ?, 0, ?)`,
+       (granja_id, porcino_id, tipo_evento, fecha_evento, fecha_probable_parto, lechones_nacidos, observaciones)
+       VALUES (?, ?, ?, ?, ?, 0, ?)`,
       [
+        granjaId,
         porcinoId,
         tipoServicio,
         fechaServicio,
@@ -293,6 +300,7 @@ async function createCiclo(datos) {
 }
 
 async function updateCiclo(id, datos) {
+  const granjaId = getGranjaId();
   const { partoCol, notesCol, hasDestete, hasNacidosVivos, hasNacidosMuertos, hasDestetados } = await getCiclosSchema();
   const cicloId = Number(id);
   const connection = await pool.getConnection();
@@ -301,8 +309,8 @@ async function updateCiclo(id, datos) {
     await connection.beginTransaction();
 
     const [existing] = await connection.execute(
-      'SELECT * FROM ciclos_reproductivos WHERE id = ? LIMIT 1 FOR UPDATE',
-      [cicloId]
+      'SELECT * FROM ciclos_reproductivos WHERE id = ? AND granja_id = ? LIMIT 1 FOR UPDATE',
+      [cicloId, granjaId]
     );
     if (existing.length === 0) {
       const err = new Error(`El ciclo reproductivo #${cicloId} no existe.`);
@@ -372,10 +380,10 @@ async function updateCiclo(id, datos) {
       params.push(notaFinal);
     }
 
-    params.push(cicloId);
+    params.push(cicloId, granjaId);
 
     await connection.execute(
-      `UPDATE ciclos_reproductivos SET ${setClauses.join(', ')} WHERE id = ?`,
+      `UPDATE ciclos_reproductivos SET ${setClauses.join(', ')} WHERE id = ? AND granja_id = ?`,
       params
     );
 
@@ -383,9 +391,10 @@ async function updateCiclo(id, datos) {
     if (!currParto && fechaParto) {
       await connection.execute(
         `INSERT INTO eventos_reproductivos
-         (porcino_id, tipo_evento, fecha_evento, fecha_probable_parto, lechones_nacidos, observaciones)
-         VALUES (?, 'Parto', ?, ?, ?, ?)`,
+         (granja_id, porcino_id, tipo_evento, fecha_evento, fecha_probable_parto, lechones_nacidos, observaciones)
+         VALUES (?, ?, 'Parto', ?, ?, ?, ?)`,
         [
+          granjaId,
           curr.porcino_id,
           fechaParto,
           fechaProbable,
@@ -399,9 +408,10 @@ async function updateCiclo(id, datos) {
     if (!curr.fecha_destete && fechaDestete) {
       await connection.execute(
         `INSERT INTO eventos_reproductivos
-         (porcino_id, tipo_evento, fecha_evento, fecha_probable_parto, lechones_nacidos, observaciones)
-         VALUES (?, 'Destete', ?, NULL, ?, ?)`,
+         (granja_id, porcino_id, tipo_evento, fecha_evento, fecha_probable_parto, lechones_nacidos, observaciones)
+         VALUES (?, ?, 'Destete', ?, NULL, ?, ?)`,
         [
+          granjaId,
           curr.porcino_id,
           fechaDestete,
           destetados,
@@ -421,7 +431,8 @@ async function updateCiclo(id, datos) {
 }
 
 async function deleteCiclo(id) {
-  const [res] = await pool.execute('DELETE FROM ciclos_reproductivos WHERE id = ?', [Number(id)]);
+  const granjaId = getGranjaId();
+  const [res] = await pool.execute('DELETE FROM ciclos_reproductivos WHERE id = ? AND granja_id = ?', [Number(id), granjaId]);
   if (res.affectedRows === 0) {
     const err = new Error(`El ciclo reproductivo #${id} no existe.`);
     err.statusCode = 404;
