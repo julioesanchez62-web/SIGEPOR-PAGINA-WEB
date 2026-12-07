@@ -13,6 +13,30 @@ export const Sidebar = () => {
       roles: [ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO, ROLES.CLIENTE]
     },
     {
+      to: '/pesajes',
+      label: 'Pesajes y GDP',
+      icon: '⚖️',
+      roles: [ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]
+    },
+    {
+      to: '/lotes',
+      label: 'Lotes',
+      icon: '🏷️',
+      roles: [ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]
+    },
+    {
+      to: '/ciclos',
+      label: 'Ciclos Reproductivos',
+      icon: '🔔',
+      roles: [ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]
+    },
+    {
+      to: '/alimentacion',
+      label: 'Alimentación y Stock',
+      icon: '🌾',
+      roles: [ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]
+    },
+    {
       to: '/vacunas',
       label: 'Sanidad y Vacunas',
       icon: '💉',

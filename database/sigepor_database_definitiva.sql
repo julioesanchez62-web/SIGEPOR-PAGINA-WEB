@@ -235,6 +235,171 @@ INSERT INTO `logs_actividad` (`id`, `veterinario_id`, `accion`, `descripcion`, `
 (1, 1, 'Registro Sanitario', 'Aplicación de vacuna PPC y chequeo general del lote 1', NOW()),
 (2, 1, 'Diagnóstico Clínico', 'Diagnóstico de neumonía en porcino POR-1003 e inicio de tratamiento', NOW());
 
+-- --------------------------------------------------------
+-- 12. Tablas: lotes y lote_porcinos
+--     FKs hacia corrales(id) y porcinos(id)
+-- --------------------------------------------------------
+DROP TABLE IF EXISTS `lote_porcinos`;
+DROP TABLE IF EXISTS `lotes`;
+CREATE TABLE `lotes` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `codigo` VARCHAR(50) NOT NULL,
+  `nombre` VARCHAR(100) NOT NULL,
+  `etapa` ENUM('Lactancia', 'Precebo', 'Levante', 'Ceba', 'Reproducción') NOT NULL DEFAULT 'Levante',
+  `corral_id` INT DEFAULT NULL,
+  `fecha_inicio` DATE NOT NULL,
+  `fecha_cierre` DATE DEFAULT NULL,
+  `estado` ENUM('Activo', 'Cerrado') NOT NULL DEFAULT 'Activo',
+  `observaciones` TEXT DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_lotes_codigo` (`codigo`),
+  KEY `idx_lotes_corral` (`corral_id`),
+  CONSTRAINT `fk_lotes_corrales` FOREIGN KEY (`corral_id`) REFERENCES `corrales` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `lote_porcinos` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `lote_id` INT NOT NULL,
+  `porcino_id` INT NOT NULL,
+  `fecha_ingreso` DATE NOT NULL,
+  `fecha_salida` DATE DEFAULT NULL,
+  `peso_ingreso` DECIMAL(10,2) DEFAULT NULL,
+  `peso_salida` DECIMAL(10,2) DEFAULT NULL,
+  `activo` TINYINT(1) NOT NULL DEFAULT 1,
+  PRIMARY KEY (`id`),
+  KEY `idx_lp_lote` (`lote_id`),
+  KEY `idx_lp_porcino_activo` (`porcino_id`, `activo`),
+  CONSTRAINT `fk_lp_lote` FOREIGN KEY (`lote_id`) REFERENCES `lotes` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_lp_porcino` FOREIGN KEY (`porcino_id`) REFERENCES `porcinos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+-- 13. Tabla: pesajes (con UNIQUE por día y carga inicial)
+--     FK hacia porcinos(id)
+-- --------------------------------------------------------
+DROP TABLE IF EXISTS `pesajes`;
+CREATE TABLE `pesajes` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `porcino_id` INT NOT NULL,
+  `fecha_pesaje` DATE NOT NULL,
+  `peso_kg` DECIMAL(10,2) NOT NULL,
+  `observaciones` VARCHAR(255) DEFAULT NULL,
+  `registrado_por` INT DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_pesaje_dia` (`porcino_id`, `fecha_pesaje`),
+  KEY `idx_pesajes_porcino_fecha` (`porcino_id`, `fecha_pesaje`),
+  CONSTRAINT `fk_pesajes_porcino` FOREIGN KEY (`porcino_id`) REFERENCES `porcinos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `pesajes` (`porcino_id`, `fecha_pesaje`, `peso_kg`, `observaciones`)
+SELECT
+  `id`,
+  COALESCE(DATE(`fecha_registro`), CURDATE()),
+  `peso`,
+  'Peso inicial migrado desde porcinos'
+FROM `porcinos`
+WHERE `peso` > 0;
+
+-- --------------------------------------------------------
+-- 14. Tabla: ciclos_reproductivos
+--     FKs porcino_id y verraco_id hacia porcinos(id)
+-- --------------------------------------------------------
+DROP TABLE IF EXISTS `ciclos_reproductivos`;
+CREATE TABLE `ciclos_reproductivos` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `porcino_id` INT NOT NULL,
+  `verraco_id` INT DEFAULT NULL,
+  `tipo_servicio` ENUM('Monta Natural', 'Inseminación Artificial') NOT NULL DEFAULT 'Inseminación Artificial',
+  `fecha_servicio` DATE NOT NULL,
+  `fecha_probable_parto` DATE NOT NULL,
+  `fecha_parto_real` DATE DEFAULT NULL,
+  `fecha_destete` DATE DEFAULT NULL,
+  `nacidos_vivos` INT NOT NULL DEFAULT 0,
+  `nacidos_muertos` INT NOT NULL DEFAULT 0,
+  `destetados` INT NOT NULL DEFAULT 0,
+  `estado` ENUM('Gestante', 'Lactancia', 'Destetada', 'Fallida', 'Cerrado') NOT NULL DEFAULT 'Gestante',
+  `observaciones` TEXT DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_ciclos_porcino` (`porcino_id`),
+  KEY `idx_ciclos_verraco` (`verraco_id`),
+  KEY `idx_ciclos_estado_parto` (`estado`, `fecha_probable_parto`),
+  CONSTRAINT `fk_ciclos_madre` FOREIGN KEY (`porcino_id`) REFERENCES `porcinos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_ciclos_verraco` FOREIGN KEY (`verraco_id`) REFERENCES `porcinos` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+-- 15. Tablas: insumos y movimientos_insumos
+--     FK proveedor_id -> proveedores(id)
+-- --------------------------------------------------------
+DROP TABLE IF EXISTS `movimientos_insumos`;
+DROP TABLE IF EXISTS `insumos`;
+CREATE TABLE `insumos` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `nombre` VARCHAR(100) NOT NULL,
+  `categoria` ENUM('Alimento', 'Medicamento', 'Vacuna', 'Suplemento', 'Otro') NOT NULL DEFAULT 'Alimento',
+  `unidad_medida` VARCHAR(20) NOT NULL DEFAULT 'kg',
+  `stock_actual` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  `stock_minimo` DECIMAL(10,2) NOT NULL DEFAULT 50.00,
+  `costo_unitario` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  `proveedor_id` INT DEFAULT NULL,
+  `activo` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_insumos_nombre` (`nombre`),
+  KEY `idx_insumos_proveedor` (`proveedor_id`),
+  CONSTRAINT `fk_insumos_proveedor` FOREIGN KEY (`proveedor_id`) REFERENCES `proveedores` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `movimientos_insumos` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `insumo_id` INT NOT NULL,
+  `tipo` ENUM('Entrada', 'Salida', 'Ajuste') NOT NULL,
+  `cantidad` DECIMAL(10,2) NOT NULL,
+  `costo_unitario` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  `fecha_movimiento` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `referencia` VARCHAR(150) DEFAULT NULL,
+  `usuario_id` INT DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_mov_insumo` (`insumo_id`, `fecha_movimiento`),
+  CONSTRAINT `fk_mov_insumo` FOREIGN KEY (`insumo_id`) REFERENCES `insumos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `insumos` (`nombre`, `categoria`, `unidad_medida`, `stock_actual`, `stock_minimo`, `costo_unitario`)
+SELECT DISTINCT
+  TRIM(`tipo_alimento`),
+  'Alimento',
+  'kg',
+  0.00,
+  50.00,
+  0.00
+FROM `alimentacion`
+WHERE `tipo_alimento` IS NOT NULL AND TRIM(`tipo_alimento`) <> '';
+
+-- --------------------------------------------------------
+-- 16. Extensión de tabla alimentacion (stock, lotes y costos)
+-- --------------------------------------------------------
+ALTER TABLE `alimentacion`
+  ADD COLUMN `id_insumo` INT DEFAULT NULL,
+  ADD COLUMN `id_lote` INT DEFAULT NULL,
+  ADD COLUMN `costo_total` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  ADD INDEX `idx_alim_lote` (`id_lote`),
+  ADD INDEX `idx_alim_insumo` (`id_insumo`),
+  ADD CONSTRAINT `fk_alim_insumo` FOREIGN KEY (`id_insumo`) REFERENCES `insumos` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
+  ADD CONSTRAINT `fk_alim_lote` FOREIGN KEY (`id_lote`) REFERENCES `lotes` (`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+SET @prev_safe_updates = @@SQL_SAFE_UPDATES;
+SET SQL_SAFE_UPDATES = 0;
+
+UPDATE `alimentacion` a
+INNER JOIN `insumos` i ON LOWER(TRIM(a.`tipo_alimento`)) = LOWER(TRIM(i.`nombre`))
+SET a.`id_insumo` = i.`id`
+WHERE a.`id_insumo` IS NULL;
+
+SET SQL_SAFE_UPDATES = @prev_safe_updates;
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ========================================================

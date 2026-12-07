@@ -133,6 +133,24 @@ router.use('/logs_actividad', logsActividadRoutes);
 router.use('/api/proveedores', proveedoresRoutes);
 router.use('/proveedores', proveedoresRoutes);
 
+// --- NUEVOS MÓDULOS DE PRODUCCIÓN (Pesajes, Lotes, Ciclos Reproductivos, Alimentación con Stock) ---
+const pesajesRoutes = require('../modules/pesajes/pesajes.routes');
+const lotesRoutes = require('../modules/lotes/lotes.routes');
+const ciclosRoutes = require('../modules/ciclos/ciclos.routes');
+const alimentacionRoutes = require('../modules/alimentacion/alimentacion.routes');
+
+router.use('/api/pesajes', pesajesRoutes);
+router.use('/pesajes', pesajesRoutes);
+
+router.use('/api/lotes', lotesRoutes);
+router.use('/lotes', lotesRoutes);
+
+router.use('/api/ciclos', ciclosRoutes);
+router.use('/ciclos', ciclosRoutes);
+
+router.use('/api/alimentacion', alimentacionRoutes);
+router.use('/alimentacion', alimentacionRoutes);
+
 /**
  * POST /api/sync
  * Endpoint funcional para recibir lotes de sincronización desde IndexedDB (PWA)

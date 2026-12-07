@@ -8,6 +8,10 @@ import { WhatsappSupportButton } from './components/WhatsappSupportButton';
 // Páginas
 import { LoginPage } from './pages/LoginPage';
 import { PorcinosPage } from './pages/PorcinosPage';
+import { PesajesPage } from './pages/PesajesPage';
+import { LotesPage } from './pages/LotesPage';
+import { CiclosPage } from './pages/CiclosPage';
+import { AlimentacionPage } from './pages/AlimentacionPage';
 import { VacunasPage } from './pages/VacunasPage';
 import { ReproduccionPage } from './pages/ReproduccionPage';
 import { InventarioPage } from './pages/InventarioPage';
@@ -41,6 +45,46 @@ export function App() {
           element={
             <ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO, ROLES.CLIENTE]}>
               <PorcinosPage />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Pesajes y GDP: Admin, Veterinario y Empleado */}
+        <Route
+          path="pesajes"
+          element={
+            <ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]}>
+              <PesajesPage />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Lotes: Admin, Veterinario y Empleado */}
+        <Route
+          path="lotes"
+          element={
+            <ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]}>
+              <LotesPage />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Ciclos Reproductivos y Alertas: Admin, Veterinario y Empleado */}
+        <Route
+          path="ciclos"
+          element={
+            <ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]}>
+              <CiclosPage />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Alimentación con Control de Stock: Admin, Veterinario y Empleado */}
+        <Route
+          path="alimentacion"
+          element={
+            <ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]}>
+              <AlimentacionPage />
             </ProtectedRoute>
           }
         />
