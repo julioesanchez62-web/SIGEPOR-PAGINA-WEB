@@ -250,7 +250,7 @@ CREATE TABLE `lotes` (
   `fecha_inicio` DATE NOT NULL,
   `fecha_cierre` DATE DEFAULT NULL,
   `estado` ENUM('Activo', 'Cerrado') NOT NULL DEFAULT 'Activo',
-  `observaciones` TEXT DEFAULT NULL,
+  `notas` TEXT DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_lotes_codigo` (`codigo`),
@@ -284,7 +284,7 @@ CREATE TABLE `pesajes` (
   `porcino_id` INT NOT NULL,
   `fecha_pesaje` DATE NOT NULL,
   `peso_kg` DECIMAL(10,2) NOT NULL,
-  `observaciones` VARCHAR(255) DEFAULT NULL,
+  `notas` VARCHAR(255) DEFAULT NULL,
   `registrado_por` INT DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -293,7 +293,7 @@ CREATE TABLE `pesajes` (
   CONSTRAINT `fk_pesajes_porcino` FOREIGN KEY (`porcino_id`) REFERENCES `porcinos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-INSERT IGNORE INTO `pesajes` (`porcino_id`, `fecha_pesaje`, `peso_kg`, `observaciones`)
+INSERT IGNORE INTO `pesajes` (`porcino_id`, `fecha_pesaje`, `peso_kg`, `notas`)
 SELECT
   `id`,
   COALESCE(DATE(`fecha_registro`), CURDATE()),
@@ -314,7 +314,7 @@ CREATE TABLE `ciclos_reproductivos` (
   `tipo_servicio` ENUM('Monta Natural', 'Inseminación Artificial') NOT NULL DEFAULT 'Inseminación Artificial',
   `fecha_servicio` DATE NOT NULL,
   `fecha_probable_parto` DATE NOT NULL,
-  `fecha_parto_real` DATE DEFAULT NULL,
+  `fecha_parto` DATE DEFAULT NULL,
   `fecha_destete` DATE DEFAULT NULL,
   `nacidos_vivos` INT NOT NULL DEFAULT 0,
   `nacidos_muertos` INT NOT NULL DEFAULT 0,
@@ -359,11 +359,11 @@ CREATE TABLE `movimientos_insumos` (
   `tipo` ENUM('Entrada', 'Salida', 'Ajuste') NOT NULL,
   `cantidad` DECIMAL(10,2) NOT NULL,
   `costo_unitario` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-  `fecha_movimiento` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `fecha` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `referencia` VARCHAR(150) DEFAULT NULL,
   `usuario_id` INT DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_mov_insumo` (`insumo_id`, `fecha_movimiento`),
+  KEY `idx_mov_insumo` (`insumo_id`, `fecha`),
   CONSTRAINT `fk_mov_insumo` FOREIGN KEY (`insumo_id`) REFERENCES `insumos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

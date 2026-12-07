@@ -8,6 +8,38 @@ async function porcinoHasIdCorral() {
   return cachedPorcinoHasCorral;
 }
 
+let cachedCiclosSchema = null;
+async function getCiclosSchema() {
+  if (cachedCiclosSchema) return cachedCiclosSchema;
+  const cols = (await getTableColumns(pool, 'ciclos_reproductivos').catch(() => [])).map((c) => c.COLUMN_NAME);
+
+  const partoCol = cols.length === 0
+    ? 'fecha_parto'
+    : cols.includes('fecha_parto')
+      ? 'fecha_parto'
+      : cols.includes('fecha_parto_real')
+        ? 'fecha_parto_real'
+        : null;
+
+  const notesCol = cols.length === 0
+    ? 'observaciones'
+    : cols.includes('observaciones')
+      ? 'observaciones'
+      : cols.includes('notas')
+        ? 'notas'
+        : null;
+
+  cachedCiclosSchema = {
+    partoCol,
+    notesCol,
+    hasDestete: cols.length === 0 || cols.includes('fecha_destete'),
+    hasNacidosVivos: cols.length === 0 || cols.includes('nacidos_vivos'),
+    hasNacidosMuertos: cols.length === 0 || cols.includes('nacidos_muertos'),
+    hasDestetados: cols.length === 0 || cols.includes('destetados')
+  };
+  return cachedCiclosSchema;
+}
+
 function addDaysISO(dateStr, days) {
   const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
@@ -18,12 +50,29 @@ function addDaysISO(dateStr, days) {
 async function getAllCiclos(estado = null) {
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
   const hasCorral = await porcinoHasIdCorral();
+  const { partoCol, notesCol, hasDestete, hasNacidosVivos, hasNacidosMuertos, hasDestetados } = await getCiclosSchema();
+
   const corralSelect = hasCorral
     ? 'p.id_corral, c.nombre AS corral_nombre,'
     : 'NULL AS id_corral, NULL AS corral_nombre,';
   const corralJoin = hasCorral
     ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\``
     : '';
+  const partoSelect = partoCol
+    ? `DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto, DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto_real,`
+    : 'NULL AS fecha_parto, NULL AS fecha_parto_real,';
+  const desteteSelect = hasDestete
+    ? "DATE_FORMAT(cr.fecha_destete, '%Y-%m-%d') AS fecha_destete,"
+    : 'NULL AS fecha_destete,';
+  const notesSelect = notesCol
+    ? `cr.\`${notesCol}\` AS observaciones, cr.\`${notesCol}\` AS notas,`
+    : 'NULL AS observaciones, NULL AS notas,';
+  const metricsSelect = [
+    hasNacidosVivos ? 'cr.nacidos_vivos' : '0 AS nacidos_vivos',
+    hasNacidosMuertos ? 'cr.nacidos_muertos' : '0 AS nacidos_muertos',
+    hasDestetados ? 'cr.destetados' : '0 AS destetados'
+  ].join(', ');
+
   const whereClause = estado ? 'WHERE cr.estado = ?' : '';
   const params = estado ? [estado] : [];
 
@@ -41,13 +90,11 @@ async function getAllCiclos(estado = null) {
        cr.tipo_servicio,
        DATE_FORMAT(cr.fecha_servicio, '%Y-%m-%d') AS fecha_servicio,
        DATE_FORMAT(cr.fecha_probable_parto, '%Y-%m-%d') AS fecha_probable_parto,
-       DATE_FORMAT(cr.fecha_parto_real, '%Y-%m-%d') AS fecha_parto_real,
-       DATE_FORMAT(cr.fecha_destete, '%Y-%m-%d') AS fecha_destete,
-       cr.nacidos_vivos,
-       cr.nacidos_muertos,
-       cr.destetados,
+       ${partoSelect}
+       ${desteteSelect}
+       ${metricsSelect},
        cr.estado,
-       cr.observaciones,
+       ${notesSelect}
        DATEDIFF(CURDATE(), cr.fecha_servicio) AS dias_gestacion,
        DATEDIFF(cr.fecha_probable_parto, CURDATE()) AS dias_para_parto
      FROM ciclos_reproductivos cr
@@ -65,12 +112,28 @@ async function getAllCiclos(estado = null) {
 async function getCicloById(id) {
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
   const hasCorral = await porcinoHasIdCorral();
+  const { partoCol, notesCol, hasDestete, hasNacidosVivos, hasNacidosMuertos, hasDestetados } = await getCiclosSchema();
+
   const corralSelect = hasCorral
     ? 'p.id_corral, c.nombre AS corral_nombre,'
     : 'NULL AS id_corral, NULL AS corral_nombre,';
   const corralJoin = hasCorral
     ? `LEFT JOIN corrales c ON p.id_corral = c.\`${corralPk}\``
     : '';
+  const partoSelect = partoCol
+    ? `DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto, DATE_FORMAT(cr.\`${partoCol}\`, '%Y-%m-%d') AS fecha_parto_real,`
+    : 'NULL AS fecha_parto, NULL AS fecha_parto_real,';
+  const desteteSelect = hasDestete
+    ? "DATE_FORMAT(cr.fecha_destete, '%Y-%m-%d') AS fecha_destete,"
+    : 'NULL AS fecha_destete,';
+  const notesSelect = notesCol
+    ? `cr.\`${notesCol}\` AS observaciones, cr.\`${notesCol}\` AS notas,`
+    : 'NULL AS observaciones, NULL AS notas,';
+  const metricsSelect = [
+    hasNacidosVivos ? 'cr.nacidos_vivos' : '0 AS nacidos_vivos',
+    hasNacidosMuertos ? 'cr.nacidos_muertos' : '0 AS nacidos_muertos',
+    hasDestetados ? 'cr.destetados' : '0 AS destetados'
+  ].join(', ');
 
   const [rows] = await pool.execute(
     `SELECT
@@ -85,13 +148,11 @@ async function getCicloById(id) {
        cr.tipo_servicio,
        DATE_FORMAT(cr.fecha_servicio, '%Y-%m-%d') AS fecha_servicio,
        DATE_FORMAT(cr.fecha_probable_parto, '%Y-%m-%d') AS fecha_probable_parto,
-       DATE_FORMAT(cr.fecha_parto_real, '%Y-%m-%d') AS fecha_parto_real,
-       DATE_FORMAT(cr.fecha_destete, '%Y-%m-%d') AS fecha_destete,
-       cr.nacidos_vivos,
-       cr.nacidos_muertos,
-       cr.destetados,
+       ${partoSelect}
+       ${desteteSelect}
+       ${metricsSelect},
        cr.estado,
-       cr.observaciones,
+       ${notesSelect}
        DATEDIFF(CURDATE(), cr.fecha_servicio) AS dias_gestacion,
        DATEDIFF(cr.fecha_probable_parto, CURDATE()) AS dias_para_parto
      FROM ciclos_reproductivos cr
@@ -141,7 +202,7 @@ async function getAlertasParto(diasVentana = 15) {
      INNER JOIN porcinos p ON cr.porcino_id = p.\`${porcinoPk}\`
      LEFT JOIN porcinos v ON cr.verraco_id = v.\`${porcinoPk}\`
      ${corralJoin}
-     WHERE cr.estado = 'Gestante'
+     WHERE cr.estado IN ('Gestante', 'Servida')
        AND DATEDIFF(cr.fecha_probable_parto, CURDATE()) <= ?
      ORDER BY cr.fecha_probable_parto ASC, cr.id ASC`,
     [dias]
@@ -152,12 +213,14 @@ async function getAlertasParto(diasVentana = 15) {
 
 async function createCiclo(datos) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
+  const { notesCol } = await getCiclosSchema();
   const porcinoId = Number(datos.porcino_id || datos.id_porcino);
   const verracoId = datos.verraco_id ? Number(datos.verraco_id) : null;
   const tipoServicio = datos.tipo_servicio || 'Inseminación Artificial';
   const fechaServicio = datos.fecha_servicio || new Date().toISOString().slice(0, 10);
   const fechaProbableParto = addDaysISO(fechaServicio, 114);
-  const observaciones = datos.observaciones ? String(datos.observaciones).trim() : null;
+  const textoNota = datos.notas !== undefined ? datos.notas : datos.observaciones;
+  const notaTrim = textoNota ? String(textoNota).trim() : null;
 
   const connection = await pool.getConnection();
   try {
@@ -190,11 +253,19 @@ async function createCiclo(datos) {
       }
     }
 
+    const cols = ['porcino_id', 'verraco_id', 'tipo_servicio', 'fecha_servicio', 'fecha_probable_parto', 'estado'];
+    const vals = [porcinoId, verracoId, tipoServicio, fechaServicio, fechaProbableParto, 'Gestante'];
+    if (notesCol) {
+      cols.push(notesCol);
+      vals.push(notaTrim);
+    }
+
+    const placeholders = cols.map(() => '?').join(', ');
+    const colsSql = cols.map((c) => `\`${c}\``).join(', ');
+
     const [result] = await connection.execute(
-      `INSERT INTO ciclos_reproductivos
-       (porcino_id, verraco_id, tipo_servicio, fecha_servicio, fecha_probable_parto, estado, observaciones)
-       VALUES (?, ?, ?, ?, ?, 'Gestante', ?)`,
-      [porcinoId, verracoId, tipoServicio, fechaServicio, fechaProbableParto, observaciones]
+      `INSERT INTO ciclos_reproductivos (${colsSql}) VALUES (${placeholders})`,
+      vals
     );
 
     // Espejo en tabla histórica eventos_reproductivos
@@ -207,7 +278,7 @@ async function createCiclo(datos) {
         tipoServicio,
         fechaServicio,
         fechaProbableParto,
-        observaciones || `Ciclo reproductivo #${result.insertId} (${tipoServicio})`
+        notaTrim || `Ciclo reproductivo #${result.insertId} (${tipoServicio})`
       ]
     );
 
@@ -222,6 +293,7 @@ async function createCiclo(datos) {
 }
 
 async function updateCiclo(id, datos) {
+  const { partoCol, notesCol, hasDestete, hasNacidosVivos, hasNacidosMuertos, hasDestetados } = await getCiclosSchema();
   const cicloId = Number(id);
   const connection = await pool.getConnection();
 
@@ -244,61 +316,81 @@ async function updateCiclo(id, datos) {
     const fechaServicio = datos.fecha_servicio || (curr.fecha_servicio instanceof Date ? curr.fecha_servicio.toISOString().slice(0, 10) : String(curr.fecha_servicio).slice(0, 10));
     const fechaProbable = datos.fecha_servicio ? addDaysISO(fechaServicio, 114) : curr.fecha_probable_parto;
 
-    let fechaPartoReal = datos.fecha_parto_real !== undefined ? (datos.fecha_parto_real || null) : curr.fecha_parto_real;
-    if (nuevoEstado === 'Lactancia' && !fechaPartoReal) {
-      fechaPartoReal = hoy;
+    const currParto = partoCol ? curr[partoCol] : null;
+    const inputParto = datos.fecha_parto !== undefined ? datos.fecha_parto : datos.fecha_parto_real;
+    let fechaParto = inputParto !== undefined ? (inputParto || null) : currParto;
+    if ((nuevoEstado === 'Lactancia' || nuevoEstado === 'Parida') && !fechaParto) {
+      fechaParto = hoy;
     }
 
-    let fechaDestete = datos.fecha_destete !== undefined ? (datos.fecha_destete || null) : curr.fecha_destete;
+    let fechaDestete = datos.fecha_destete !== undefined ? (datos.fecha_destete || null) : (curr.fecha_destete ?? null);
     if (nuevoEstado === 'Destetada' && !fechaDestete) {
       fechaDestete = hoy;
     }
 
-    const nacidosVivos = datos.nacidos_vivos !== undefined ? Number(datos.nacidos_vivos || 0) : curr.nacidos_vivos;
-    const nacidosMuertos = datos.nacidos_muertos !== undefined ? Number(datos.nacidos_muertos || 0) : curr.nacidos_muertos;
-    const destetados = datos.destetados !== undefined ? Number(datos.destetados || 0) : curr.destetados;
-    const observaciones = datos.observaciones !== undefined ? datos.observaciones : curr.observaciones;
+    const nacidosVivos = datos.nacidos_vivos !== undefined ? Number(datos.nacidos_vivos || 0) : (curr.nacidos_vivos ?? 0);
+    const nacidosMuertos = datos.nacidos_muertos !== undefined ? Number(datos.nacidos_muertos || 0) : (curr.nacidos_muertos ?? 0);
+    const destetados = datos.destetados !== undefined ? Number(datos.destetados || 0) : (curr.destetados ?? 0);
+    const textoNota = datos.notas !== undefined ? datos.notas : datos.observaciones;
+    const notaFinal = textoNota !== undefined ? textoNota : (notesCol ? curr[notesCol] : null);
+
+    const setClauses = [
+      'tipo_servicio = ?',
+      'fecha_servicio = ?',
+      'fecha_probable_parto = ?',
+      'estado = ?'
+    ];
+    const params = [
+      datos.tipo_servicio || curr.tipo_servicio,
+      fechaServicio,
+      fechaProbable,
+      nuevoEstado
+    ];
+
+    if (partoCol) {
+      setClauses.push(`\`${partoCol}\` = ?`);
+      params.push(fechaParto);
+    }
+    if (hasDestete) {
+      setClauses.push('fecha_destete = ?');
+      params.push(fechaDestete);
+    }
+    if (hasNacidosVivos) {
+      setClauses.push('nacidos_vivos = ?');
+      params.push(nacidosVivos);
+    }
+    if (hasNacidosMuertos) {
+      setClauses.push('nacidos_muertos = ?');
+      params.push(nacidosMuertos);
+    }
+    if (hasDestetados) {
+      setClauses.push('destetados = ?');
+      params.push(destetados);
+    }
+    if (notesCol) {
+      setClauses.push(`\`${notesCol}\` = ?`);
+      params.push(notaFinal);
+    }
+
+    params.push(cicloId);
 
     await connection.execute(
-      `UPDATE ciclos_reproductivos
-       SET tipo_servicio = ?,
-           fecha_servicio = ?,
-           fecha_probable_parto = ?,
-           fecha_parto_real = ?,
-           fecha_destete = ?,
-           nacidos_vivos = ?,
-           nacidos_muertos = ?,
-           destetados = ?,
-           estado = ?,
-           observaciones = ?
-       WHERE id = ?`,
-      [
-        datos.tipo_servicio || curr.tipo_servicio,
-        fechaServicio,
-        fechaProbable,
-        fechaPartoReal,
-        fechaDestete,
-        nacidosVivos,
-        nacidosMuertos,
-        destetados,
-        nuevoEstado,
-        observaciones,
-        cicloId
-      ]
+      `UPDATE ciclos_reproductivos SET ${setClauses.join(', ')} WHERE id = ?`,
+      params
     );
 
-    // Espejo de evento de Parto si acaba de registrarse fecha_parto_real
-    if (!curr.fecha_parto_real && fechaPartoReal) {
+    // Espejo de evento de Parto si acaba de registrarse fecha_parto
+    if (!currParto && fechaParto) {
       await connection.execute(
         `INSERT INTO eventos_reproductivos
          (porcino_id, tipo_evento, fecha_evento, fecha_probable_parto, lechones_nacidos, observaciones)
          VALUES (?, 'Parto', ?, ?, ?, ?)`,
         [
           curr.porcino_id,
-          fechaPartoReal,
+          fechaParto,
           fechaProbable,
           nacidosVivos,
-          observaciones || `Parto registrado desde ciclo #${cicloId}. Vivos: ${nacidosVivos}, Muertos: ${nacidosMuertos}`
+          notaFinal || `Parto registrado desde ciclo #${cicloId}. Vivos: ${nacidosVivos}, Muertos: ${nacidosMuertos}`
         ]
       );
     }
@@ -313,7 +405,7 @@ async function updateCiclo(id, datos) {
           curr.porcino_id,
           fechaDestete,
           destetados,
-          observaciones || `Destete registrado desde ciclo #${cicloId}. Destetados: ${destetados}`
+          notaFinal || `Destete registrado desde ciclo #${cicloId}. Destetados: ${destetados}`
         ]
       );
     }

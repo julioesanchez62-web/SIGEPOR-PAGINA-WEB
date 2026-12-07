@@ -1,4 +1,27 @@
-const { pool, getSchemaKeys } = require('../../config/mysql');
+const { pool, getSchemaKeys, getTableColumns } = require('../../config/mysql');
+
+let cachedPesajesCols = null;
+async function getPesajesSchema() {
+  if (cachedPesajesCols) return cachedPesajesCols;
+  const cols = (await getTableColumns(pool, 'pesajes').catch(() => [])).map((c) => c.COLUMN_NAME);
+  const notesCol = cols.includes('notas')
+    ? 'notas'
+    : cols.includes('observaciones')
+      ? 'observaciones'
+      : null;
+  const userCol = cols.includes('registrado_por')
+    ? 'registrado_por'
+    : cols.includes('usuario_id')
+      ? 'usuario_id'
+      : cols.includes('id_usuario')
+        ? 'id_usuario'
+        : null;
+  cachedPesajesCols = {
+    notesCol: cols.length === 0 ? 'notas' : notesCol,
+    userCol: cols.length === 0 ? 'registrado_por' : userCol
+  };
+  return cachedPesajesCols;
+}
 
 /**
  * Sincronizar el campo peso en la tabla porcinos con el pesaje más reciente
@@ -26,6 +49,14 @@ async function syncPorcinoUltimoPeso(connection, porcinoId, porcinoPk) {
  */
 async function getPesajes(porcinoId = null) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
+  const { notesCol, userCol } = await getPesajesSchema();
+  const notesSelect = notesCol
+    ? `ps.\`${notesCol}\` AS notas, ps.\`${notesCol}\` AS observaciones,`
+    : 'NULL AS notas, NULL AS observaciones,';
+  const userSelect = userCol
+    ? `ps.\`${userCol}\` AS registrado_por`
+    : 'NULL AS registrado_por';
+
   const whereClause = porcinoId ? 'WHERE calc.porcino_id = ?' : '';
   const params = porcinoId ? [Number(porcinoId)] : [];
 
@@ -57,6 +88,7 @@ async function getPesajes(porcinoId = null) {
          THEN ROUND(((calc.peso_kg - calc.peso_anterior) / calc.dias_transcurridos) * 1000, 1)
          ELSE NULL
        END AS gdp_gramos_dia,
+       calc.notas,
        calc.observaciones,
        calc.registrado_por
      FROM (
@@ -69,8 +101,8 @@ async function getPesajes(porcinoId = null) {
          p.peso AS peso_actual_porcino,
          ps.fecha_pesaje,
          ps.peso_kg,
-         ps.observaciones,
-         ps.registrado_por,
+         ${notesSelect}
+         ${userSelect},
          LAG(ps.peso_kg) OVER (PARTITION BY ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC) AS peso_anterior,
          LAG(ps.fecha_pesaje) OVER (PARTITION BY ps.porcino_id ORDER BY ps.fecha_pesaje ASC, ps.id ASC) AS fecha_anterior,
          DATEDIFF(
@@ -90,6 +122,14 @@ async function getPesajes(porcinoId = null) {
 
 async function getPesajeById(id) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
+  const { notesCol, userCol } = await getPesajesSchema();
+  const notesSelect = notesCol
+    ? `ps.\`${notesCol}\` AS notas, ps.\`${notesCol}\` AS observaciones,`
+    : 'NULL AS notas, NULL AS observaciones,';
+  const userSelect = userCol
+    ? `ps.\`${userCol}\` AS registrado_por`
+    : 'NULL AS registrado_por';
+
   const [rows] = await pool.execute(
     `SELECT
        ps.id,
@@ -98,8 +138,8 @@ async function getPesajeById(id) {
        p.identificacion AS porcino_codigo,
        DATE_FORMAT(ps.fecha_pesaje, '%Y-%m-%d') AS fecha_pesaje,
        ps.peso_kg,
-       ps.observaciones,
-       ps.registrado_por
+       ${notesSelect}
+       ${userSelect}
      FROM pesajes ps
      INNER JOIN porcinos p ON ps.porcino_id = p.\`${porcinoPk}\`
      WHERE ps.id = ?
@@ -111,9 +151,11 @@ async function getPesajeById(id) {
 
 async function createPesaje(datos) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
-  const { porcino_id, fecha_pesaje, peso_kg, observaciones, registrado_por } = datos;
+  const { notesCol, userCol } = await getPesajesSchema();
+  const { porcino_id, fecha_pesaje, peso_kg, notas, observaciones, registrado_por } = datos;
   const porcinoIdNum = Number(porcino_id);
   const pesoNum = Number(peso_kg);
+  const textoNota = notas !== undefined ? notas : observaciones;
   const connection = await pool.getConnection();
 
   try {
@@ -129,16 +171,23 @@ async function createPesaje(datos) {
       throw err;
     }
 
+    const cols = ['porcino_id', 'fecha_pesaje', 'peso_kg'];
+    const vals = [porcinoIdNum, fecha_pesaje, pesoNum];
+    if (notesCol) {
+      cols.push(notesCol);
+      vals.push(textoNota ? String(textoNota).trim() : null);
+    }
+    if (userCol) {
+      cols.push(userCol);
+      vals.push(registrado_por ? Number(registrado_por) : null);
+    }
+
+    const placeholders = cols.map(() => '?').join(', ');
+    const colsSql = cols.map((c) => `\`${c}\``).join(', ');
+
     const [result] = await connection.execute(
-      `INSERT INTO pesajes (porcino_id, fecha_pesaje, peso_kg, observaciones, registrado_por)
-       VALUES (?, ?, ?, ?, ?)`,
-      [
-        porcinoIdNum,
-        fecha_pesaje,
-        pesoNum,
-        observaciones ? String(observaciones).trim() : null,
-        registrado_por ? Number(registrado_por) : null
-      ]
+      `INSERT INTO pesajes (${colsSql}) VALUES (${placeholders})`,
+      vals
     );
 
     await syncPorcinoUltimoPeso(connection, porcinoIdNum, porcinoPk);

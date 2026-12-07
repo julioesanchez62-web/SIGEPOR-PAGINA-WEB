@@ -1,30 +1,21 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { inventarioService } from '../api/inventario.service';
 import { useAuth, ROLES } from '../context/AuthContext';
 import { Modal } from '../components/Modal';
 import { Alert } from '../components/Alert';
 
 export const InventarioPage = () => {
-  const { hasRole, user } = useAuth();
-  const [activeTab, setActiveTab] = useState('alimentos');
-  const [alimentos, setAlimentos] = useState([]);
+  const { hasRole } = useAuth();
+  const [activeTab, setActiveTab] = useState('corrales');
   const [corrales, setCorrales] = useState([]);
   const [proveedores, setProveedores] = useState([]);
   const [loading, setLoading] = useState(true);
   const [alert, setAlert] = useState(null);
 
   // Modales
-  const [isAlimentoModal, setIsAlimentoModal] = useState(false);
   const [isCorralModal, setIsCorralModal] = useState(false);
   const [isProveedorModal, setIsProveedorModal] = useState(false);
-
-  const [alimentoForm, setAlimentoForm] = useState({
-    tipo_alimento: 'Concentrado Crecimiento',
-    cantidad: 100,
-    fecha_suministro: new Date().toISOString().slice(0, 10),
-    proveedor: 'Agroinsumos del Llano',
-    corral: 'Corral 1'
-  });
 
   const [corralForm, setCorralForm] = useState({
     nombre: 'Corral 1',
@@ -47,16 +38,14 @@ export const InventarioPage = () => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [alData, crData, prData] = await Promise.all([
-        inventarioService.getAlimentos().catch(() => []),
+      const [crData, prData] = await Promise.all([
         inventarioService.getCorrales().catch(() => []),
         inventarioService.getProveedores().catch(() => [])
       ]);
-      setAlimentos(Array.isArray(alData) ? alData : alData.data || []);
       setCorrales(Array.isArray(crData) ? crData : crData.data || []);
       setProveedores(Array.isArray(prData) ? prData : prData.data || []);
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error cargando datos de inventario' });
+      setAlert({ type: 'danger', message: err.message || 'Error cargando corrales y proveedores' });
     } finally {
       setLoading(false);
     }
@@ -65,32 +54,6 @@ export const InventarioPage = () => {
   useEffect(() => {
     loadData();
   }, []);
-
-  const handleCreateAlimento = async (e) => {
-    e.preventDefault();
-    try {
-      await inventarioService.createAlimento({
-        ...alimentoForm,
-        id_usuario: user?.id_usuario || user?.id || null
-      });
-      setAlert({ type: 'success', message: 'Suministro de alimento registrado con éxito' });
-      setIsAlimentoModal(false);
-      loadData();
-    } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al registrar alimento' });
-    }
-  };
-
-  const handleDeleteAlimento = async (id) => {
-    if (!window.confirm('¿Desea eliminar este registro de alimento?')) return;
-    try {
-      await inventarioService.deleteAlimento(id);
-      setAlert({ type: 'success', message: 'Registro de alimento eliminado' });
-      loadData();
-    } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al eliminar alimento' });
-    }
-  };
 
   const handleCreateCorral = async (e) => {
     e.preventDefault();
@@ -116,49 +79,42 @@ export const InventarioPage = () => {
     }
   };
 
-  const totalStockKg = alimentos.reduce((acc, curr) => acc + Number(curr.cantidad || 0), 0);
-
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>Inventario y Logística</h1>
+          <h1 style={{ fontSize: '1.5rem', fontWeight: 700 }}>Corrales y Proveedores</h1>
           <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-            Control de raciones de alimentos, infraestructura de corrales y proveedores
+            Infraestructura de corrales y catálogo de proveedores. La gestión de raciones e insumos se realiza en{' '}
+            <Link to="/alimentacion" style={{ color: 'var(--primary-emerald)', fontWeight: 600 }}>
+              Alimentación y Stock
+            </Link>.
           </p>
         </div>
 
-        {canManage && (
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button className="btn btn-primary" onClick={() => setIsAlimentoModal(true)}>
-              🌾 Registrar Alimento
-            </button>
-            <button className="btn btn-secondary" onClick={() => setIsCorralModal(true)}>
-              🏠 Nuevo Corral
-            </button>
-            {isAdmin && (
-              <button className="btn btn-secondary" onClick={() => setIsProveedorModal(true)}>
-                🚚 Nuevo Proveedor
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <Link to="/alimentacion" className="btn btn-secondary">
+            🌾 Ir a Alimentación y Stock
+          </Link>
+          {canManage && (
+            <>
+              <button className="btn btn-primary" onClick={() => setIsCorralModal(true)}>
+                🏠 Nuevo Corral
               </button>
-            )}
-          </div>
-        )}
+              {isAdmin && (
+                <button className="btn btn-secondary" onClick={() => setIsProveedorModal(true)}>
+                  🚚 Nuevo Proveedor
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       <Alert type={alert?.type} message={alert?.message} onClose={() => setAlert(null)} />
 
       {/* Indicadores */}
       <div className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-icon-wrapper" style={{ background: '#fef3c7', color: '#d97706' }}>
-            🌾
-          </div>
-          <div>
-            <div className="stat-value">{totalStockKg.toLocaleString()} kg</div>
-            <div className="stat-label">Total Alimento Suministrado</div>
-          </div>
-        </div>
-
         <div className="stat-card">
           <div className="stat-icon-wrapper" style={{ background: '#dcfce7', color: '#16a34a' }}>
             🏠
@@ -183,12 +139,6 @@ export const InventarioPage = () => {
       {/* Tabs */}
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.5rem' }}>
         <button
-          className={`btn ${activeTab === 'alimentos' ? 'btn-primary' : 'btn-secondary'} btn-sm`}
-          onClick={() => setActiveTab('alimentos')}
-        >
-          🌾 Alimentos ({alimentos.length})
-        </button>
-        <button
           className={`btn ${activeTab === 'corrales' ? 'btn-primary' : 'btn-secondary'} btn-sm`}
           onClick={() => setActiveTab('corrales')}
         >
@@ -202,91 +152,50 @@ export const InventarioPage = () => {
         </button>
       </div>
 
-      {activeTab === 'alimentos' && (
-        <div className="table-card">
-          <div className="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Tipo de Alimento</th>
-                  <th>Cantidad (kg)</th>
-                  <th>Fecha Suministro</th>
-                  <th>Proveedor</th>
-                  <th>Corral Destino</th>
-                  {isAdmin && <th style={{ textAlign: 'right' }}>Acciones</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {alimentos.length === 0 ? (
-                  <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '2rem' }}>
-                      No hay registros de alimentos.
-                    </td>
-                  </tr>
-                ) : (
-                  alimentos.map((al) => (
-                    <tr key={al.id}>
-                      <td style={{ fontWeight: 600 }}>{al.tipo_alimento}</td>
-                      <td>{al.cantidad} kg</td>
-                      <td>{al.fecha_suministro ? String(al.fecha_suministro).slice(0, 10) : '-'}</td>
-                      <td>{al.proveedor || '-'}</td>
-                      <td>{al.corral || '-'}</td>
-                      {isAdmin && (
-                        <td style={{ textAlign: 'right' }}>
-                          <button className="btn btn-danger btn-sm" onClick={() => handleDeleteAlimento(al.id)}>
-                            🗑️
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {activeTab === 'corrales' && (
         <div className="table-card">
           <div className="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nombre Corral</th>
-                  <th>Capacidad Animales</th>
-                  <th>Tipo Alimentación</th>
-                  <th>Estado Limpieza</th>
-                  <th>Ubicación</th>
-                </tr>
-              </thead>
-              <tbody>
-                {corrales.length === 0 ? (
+            {loading ? (
+              <p style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>Cargando corrales...</p>
+            ) : (
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>
-                      No hay corrales registrados.
-                    </td>
+                    <th>Nombre Corral</th>
+                    <th>Capacidad Animales</th>
+                    <th>Tipo Alimentación</th>
+                    <th>Estado Limpieza</th>
+                    <th>Ubicación</th>
                   </tr>
-                ) : (
-                  corrales.map((cr) => {
-                    const cId = cr.id_corral || cr.id;
-                    return (
-                      <tr key={cId}>
-                        <td style={{ fontWeight: 600 }}>{cr.nombre}</td>
-                        <td>{cr.capacidad} cerdos</td>
-                        <td>{cr.tipo_alimentacion}</td>
-                        <td>
-                          <span className={`status-pill ${cr.estado_limpieza?.toLowerCase() === 'limpio' ? 'limpio' : 'regular'}`}>
-                            {cr.estado_limpieza || 'Limpio'}
-                          </span>
-                        </td>
-                        <td>{cr.ubicacion || 'Principal'}</td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {corrales.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" style={{ textAlign: 'center', padding: '2rem' }}>
+                        No hay corrales registrados.
+                      </td>
+                    </tr>
+                  ) : (
+                    corrales.map((cr) => {
+                      const cId = cr.id_corral || cr.id;
+                      return (
+                        <tr key={cId}>
+                          <td style={{ fontWeight: 600 }}>{cr.nombre}</td>
+                          <td>{cr.capacidad} cerdos</td>
+                          <td>{cr.tipo_alimentacion}</td>
+                          <td>
+                            <span className={`status-pill ${cr.estado_limpieza?.toLowerCase() === 'limpio' ? 'limpio' : 'regular'}`}>
+                              {cr.estado_limpieza || 'Limpio'}
+                            </span>
+                          </td>
+                          <td>{cr.ubicacion || 'Principal'}</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
@@ -294,104 +203,41 @@ export const InventarioPage = () => {
       {activeTab === 'proveedores' && (
         <div className="table-card">
           <div className="table-wrapper">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nombre Proveedor</th>
-                  <th>Teléfono</th>
-                  <th>Correo</th>
-                  <th>Dirección</th>
-                </tr>
-              </thead>
-              <tbody>
-                {proveedores.length === 0 ? (
+            {loading ? (
+              <p style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>Cargando proveedores...</p>
+            ) : (
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan="4" style={{ textAlign: 'center', padding: '2rem' }}>
-                      No hay proveedores registrados.
-                    </td>
+                    <th>Nombre Proveedor</th>
+                    <th>Teléfono</th>
+                    <th>Correo</th>
+                    <th>Dirección</th>
                   </tr>
-                ) : (
-                  proveedores.map((pr) => (
-                    <tr key={pr.id}>
-                      <td style={{ fontWeight: 600 }}>{pr.nombre}</td>
-                      <td>{pr.telefono || '-'}</td>
-                      <td>{pr.email || '-'}</td>
-                      <td>{pr.direccion || '-'}</td>
+                </thead>
+                <tbody>
+                  {proveedores.length === 0 ? (
+                    <tr>
+                      <td colSpan="4" style={{ textAlign: 'center', padding: '2rem' }}>
+                        No hay proveedores registrados.
+                      </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    proveedores.map((pr) => (
+                      <tr key={pr.id}>
+                        <td style={{ fontWeight: 600 }}>{pr.nombre}</td>
+                        <td>{pr.telefono || '-'}</td>
+                        <td>{pr.email || '-'}</td>
+                        <td>{pr.direccion || '-'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
-
-      {/* Modal Alimento */}
-      <Modal isOpen={isAlimentoModal} onClose={() => setIsAlimentoModal(false)} title="Suministrar Alimento">
-        <form onSubmit={handleCreateAlimento}>
-          <div className="form-group">
-            <label className="form-label">Tipo de Alimento</label>
-            <input
-              type="text"
-              className="form-control"
-              required
-              value={alimentoForm.tipo_alimento}
-              onChange={(e) => setAlimentoForm({ ...alimentoForm, tipo_alimento: e.target.value })}
-            />
-          </div>
-          <div className="form-grid-2">
-            <div className="form-group">
-              <label className="form-label">Cantidad (kg)</label>
-              <input
-                type="number"
-                step="0.5"
-                className="form-control"
-                required
-                value={alimentoForm.cantidad}
-                onChange={(e) => setAlimentoForm({ ...alimentoForm, cantidad: e.target.value })}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Fecha Suministro</label>
-              <input
-                type="date"
-                className="form-control"
-                required
-                value={alimentoForm.fecha_suministro}
-                onChange={(e) => setAlimentoForm({ ...alimentoForm, fecha_suministro: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="form-grid-2">
-            <div className="form-group">
-              <label className="form-label">Proveedor</label>
-              <input
-                type="text"
-                className="form-control"
-                value={alimentoForm.proveedor}
-                onChange={(e) => setAlimentoForm({ ...alimentoForm, proveedor: e.target.value })}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Corral Destino</label>
-              <input
-                type="text"
-                className="form-control"
-                value={alimentoForm.corral}
-                onChange={(e) => setAlimentoForm({ ...alimentoForm, corral: e.target.value })}
-              />
-            </div>
-          </div>
-          <div className="modal-footer" style={{ padding: '1rem 0 0' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setIsAlimentoModal(false)}>
-              Cancelar
-            </button>
-            <button type="submit" className="btn btn-primary">
-              Guardar en Inventario
-            </button>
-          </div>
-        </form>
-      </Modal>
 
       {/* Modal Corral */}
       <Modal isOpen={isCorralModal} onClose={() => setIsCorralModal(false)} title="Registrar Corral">

@@ -30,18 +30,25 @@ export const PesajesPage = () => {
   const loadData = async (filtroPorcinoId = selectedPorcinoId) => {
     try {
       setLoading(true);
-      const [pesajesRes, porcinosRes] = await Promise.all([
+      const [pesajesRes, porcinosRes] = await Promise.allSettled([
         pesajesService.getAll(filtroPorcinoId || null),
-        porcinosService.getAll().catch(() => [])
+        porcinosService.getAll()
       ]);
 
-      const listPesajes = Array.isArray(pesajesRes) ? pesajesRes : pesajesRes.data || [];
-      const listPorcinos = Array.isArray(porcinosRes) ? porcinosRes : porcinosRes.data || [];
-      setPesajes(listPesajes);
-      setPorcinos(listPorcinos);
+      if (porcinosRes.status === 'fulfilled') {
+        const listPorcinos = Array.isArray(porcinosRes.value) ? porcinosRes.value : porcinosRes.value?.data || [];
+        setPorcinos(listPorcinos);
+        if (!formData.porcino_id && listPorcinos.length > 0) {
+          setFormData((prev) => ({ ...prev, porcino_id: String(getPorcinoId(listPorcinos[0])) }));
+        }
+      }
 
-      if (!formData.porcino_id && listPorcinos.length > 0) {
-        setFormData((prev) => ({ ...prev, porcino_id: String(getPorcinoId(listPorcinos[0])) }));
+      if (pesajesRes.status === 'fulfilled') {
+        const listPesajes = Array.isArray(pesajesRes.value) ? pesajesRes.value : pesajesRes.value?.data || [];
+        setPesajes(listPesajes);
+      } else {
+        setPesajes([]);
+        setAlert({ type: 'danger', message: pesajesRes.reason?.message || 'Error al cargar los pesajes y GDP' });
       }
     } catch (err) {
       setAlert({ type: 'danger', message: err.message || 'Error al cargar los pesajes y GDP' });
@@ -393,7 +400,7 @@ export const PesajesPage = () => {
                           )}
                         </td>
                         <td style={{ maxWidth: '220px', color: 'var(--text-muted)' }}>
-                          {r.observaciones || '—'}
+                          {r.notas || r.observaciones || '—'}
                         </td>
                         {canDelete && (
                           <td style={{ textAlign: 'right' }}>

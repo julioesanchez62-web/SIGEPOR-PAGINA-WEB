@@ -1,4 +1,58 @@
-const { pool, getSchemaKeys } = require('../../config/mysql');
+const { pool, getSchemaKeys, getTableColumns } = require('../../config/mysql');
+
+let cachedMovCols = null;
+async function getMovimientosSchema() {
+  if (cachedMovCols) return cachedMovCols;
+  const cols = (await getTableColumns(pool, 'movimientos_insumos').catch(() => [])).map((c) => c.COLUMN_NAME);
+  const dateCol = cols.length === 0
+    ? 'fecha'
+    : cols.includes('fecha')
+      ? 'fecha'
+      : cols.includes('fecha_movimiento')
+        ? 'fecha_movimiento'
+        : 'fecha';
+  const userCol = cols.length === 0
+    ? 'usuario_id'
+    : cols.includes('usuario_id')
+      ? 'usuario_id'
+      : cols.includes('id_usuario')
+        ? 'id_usuario'
+        : null;
+  const refCol = cols.length === 0
+    ? 'referencia'
+    : cols.includes('referencia')
+      ? 'referencia'
+      : cols.includes('notas')
+        ? 'notas'
+        : null;
+  const hasCostoUnit = cols.length === 0 || cols.includes('costo_unitario');
+
+  cachedMovCols = { dateCol, userCol, refCol, hasCostoUnit };
+  return cachedMovCols;
+}
+
+async function insertMovimiento(connection, { insumoId, tipo, cantidad, costoUnitario, referencia, usuarioId }) {
+  const { userCol, refCol, hasCostoUnit } = await getMovimientosSchema();
+  const cols = ['insumo_id', 'tipo', 'cantidad'];
+  const vals = [insumoId, tipo, cantidad];
+
+  if (hasCostoUnit) {
+    cols.push('costo_unitario');
+    vals.push(Number(costoUnitario || 0));
+  }
+  if (refCol) {
+    cols.push(refCol);
+    vals.push(referencia || null);
+  }
+  if (userCol) {
+    cols.push(userCol);
+    vals.push(usuarioId ? Number(usuarioId) : null);
+  }
+
+  const colsSql = cols.map((c) => `\`${c}\``).join(', ');
+  const placeholders = cols.map(() => '?').join(', ');
+  await connection.execute(`INSERT INTO movimientos_insumos (${colsSql}) VALUES (${placeholders})`, vals);
+}
 
 async function getAllInsumos() {
   const [rows] = await pool.execute(
@@ -46,11 +100,14 @@ async function createInsumo(datos) {
     );
 
     if (stockIni > 0) {
-      await connection.execute(
-        `INSERT INTO movimientos_insumos (insumo_id, tipo, cantidad, costo_unitario, referencia, usuario_id)
-         VALUES (?, 'Entrada', ?, ?, 'Stock inicial de insumo', ?)`,
-        [res.insertId, stockIni, costoIni, usuario_id ? Number(usuario_id) : null]
-      );
+      await insertMovimiento(connection, {
+        insumoId: res.insertId,
+        tipo: 'Entrada',
+        cantidad: stockIni,
+        costoUnitario: costoIni,
+        referencia: 'Stock inicial de insumo',
+        usuarioId: usuario_id
+      });
     }
 
     await connection.commit();
@@ -95,17 +152,14 @@ async function registrarEntradaStock(insumoId, datos) {
       [cantidadNum, costoFinal, idNum]
     );
 
-    await connection.execute(
-      `INSERT INTO movimientos_insumos (insumo_id, tipo, cantidad, costo_unitario, referencia, usuario_id)
-       VALUES (?, 'Entrada', ?, ?, ?, ?)`,
-      [
-        idNum,
-        cantidadNum,
-        costoFinal,
-        datos.referencia ? String(datos.referencia).trim() : 'Entrada / compra de inventario',
-        datos.usuario_id ? Number(datos.usuario_id) : null
-      ]
-    );
+    await insertMovimiento(connection, {
+      insumoId: idNum,
+      tipo: 'Entrada',
+      cantidad: cantidadNum,
+      costoUnitario: costoFinal,
+      referencia: datos.referencia ? String(datos.referencia).trim() : 'Entrada / compra de inventario',
+      usuarioId: datos.usuario_id
+    });
 
     await connection.commit();
     const insumos = await getAllInsumos();
@@ -120,8 +174,17 @@ async function registrarEntradaStock(insumoId, datos) {
 
 async function getMovimientos(insumoId = null) {
   const { usuarios: userPk } = await getSchemaKeys();
+  const { dateCol, userCol, refCol, hasCostoUnit } = await getMovimientosSchema();
+
   const whereClause = insumoId ? 'WHERE m.insumo_id = ?' : '';
   const params = insumoId ? [Number(insumoId)] : [];
+
+  const userJoin = userCol ? `LEFT JOIN usuarios u ON m.\`${userCol}\` = u.\`${userPk}\`` : '';
+  const userSelect = userCol
+    ? `m.\`${userCol}\` AS usuario_id, u.nombre AS usuario_nombre`
+    : 'NULL AS usuario_id, NULL AS usuario_nombre';
+  const refSelect = refCol ? `m.\`${refCol}\` AS referencia,` : 'NULL AS referencia,';
+  const costoSelect = hasCostoUnit ? 'm.costo_unitario,' : '0 AS costo_unitario,';
 
   const [rows] = await pool.execute(
     `SELECT
@@ -131,16 +194,16 @@ async function getMovimientos(insumoId = null) {
        i.unidad_medida,
        m.tipo,
        m.cantidad,
-       m.costo_unitario,
-       DATE_FORMAT(m.fecha_movimiento, '%Y-%m-%d %H:%i:%s') AS fecha_movimiento,
-       m.referencia,
-       m.usuario_id,
-       u.nombre AS usuario_nombre
+       ${costoSelect}
+       DATE_FORMAT(m.\`${dateCol}\`, '%Y-%m-%d %H:%i:%s') AS fecha,
+       DATE_FORMAT(m.\`${dateCol}\`, '%Y-%m-%d %H:%i:%s') AS fecha_movimiento,
+       ${refSelect}
+       ${userSelect}
      FROM movimientos_insumos m
      INNER JOIN insumos i ON m.insumo_id = i.id
-     LEFT JOIN usuarios u ON m.usuario_id = u.\`${userPk}\`
+     ${userJoin}
      ${whereClause}
-     ORDER BY m.fecha_movimiento DESC, m.id DESC
+     ORDER BY m.\`${dateCol}\` DESC, m.id DESC
      LIMIT 200`,
     params
   );
@@ -289,17 +352,14 @@ async function createSuministro(datos) {
     );
 
     // Registrar movimiento de salida
-    await connection.execute(
-      `INSERT INTO movimientos_insumos (insumo_id, tipo, cantidad, costo_unitario, referencia, usuario_id)
-       VALUES (?, 'Salida', ?, ?, ?, ?)`,
-      [
-        insumoId,
-        cantidad,
-        costoUnitario,
-        `Suministro alimentación #${res.insertId}${loteId ? ` (Lote #${loteId})` : ''}`,
-        usuarioId
-      ]
-    );
+    await insertMovimiento(connection, {
+      insumoId,
+      tipo: 'Salida',
+      cantidad,
+      costoUnitario,
+      referencia: `Suministro alimentación #${res.insertId}${loteId ? ` (Lote #${loteId})` : ''}`,
+      usuarioId
+    });
 
     await connection.commit();
     const suministros = await getAllSuministros();
@@ -347,17 +407,14 @@ async function deleteSuministro(id, usuarioId = null) {
           [cantidad, registro.id_insumo]
         );
 
-        await connection.execute(
-          `INSERT INTO movimientos_insumos (insumo_id, tipo, cantidad, costo_unitario, referencia, usuario_id)
-           VALUES (?, 'Entrada', ?, ?, ?, ?)`,
-          [
-            registro.id_insumo,
-            cantidad,
-            Number(insumos[0].costo_unitario || 0),
-            `Devolución por eliminación de suministro #${suministroId}`,
-            usuarioId ? Number(usuarioId) : null
-          ]
-        );
+        await insertMovimiento(connection, {
+          insumoId: registro.id_insumo,
+          tipo: 'Entrada',
+          cantidad,
+          costoUnitario: Number(insumos[0].costo_unitario || 0),
+          referencia: `Devolución por eliminación de suministro #${suministroId}`,
+          usuarioId
+        });
       }
     }
 

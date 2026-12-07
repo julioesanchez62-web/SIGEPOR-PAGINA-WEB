@@ -449,7 +449,7 @@ export const AlimentacionPage = () => {
                 ) : (
                   movimientos.map((m) => (
                     <tr key={m.id}>
-                      <td>{m.fecha_movimiento}</td>
+                      <td>{m.fecha || m.fecha_movimiento}</td>
                       <td><strong>{m.insumo_nombre}</strong></td>
                       <td>
                         <span className={`prod-badge ${m.tipo === 'Entrada' ? 'emerald' : m.tipo === 'Salida' ? 'amber' : 'cyan'}`}>

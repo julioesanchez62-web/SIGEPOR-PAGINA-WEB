@@ -63,24 +63,36 @@ export const CiclosPage = () => {
   const loadData = async (estadoFiltro = filtroEstado) => {
     try {
       setLoading(true);
-      const [ciclosRes, alertasRes, porcinosRes] = await Promise.all([
+      const [ciclosRes, alertasRes, porcinosRes] = await Promise.allSettled([
         ciclosService.getAll(estadoFiltro || null),
-        ciclosService.getAlertas(15).catch(() => []),
-        porcinosService.getAll().catch(() => [])
+        ciclosService.getAlertas(15),
+        porcinosService.getAll()
       ]);
 
-      setCiclos(Array.isArray(ciclosRes) ? ciclosRes : ciclosRes.data || []);
-      setAlertas(Array.isArray(alertasRes) ? alertasRes : alertasRes.data || []);
+      if (porcinosRes.status === 'fulfilled') {
+        const allPorcinos = Array.isArray(porcinosRes.value) ? porcinosRes.value : porcinosRes.value?.data || [];
+        const fList = allPorcinos.filter((p) => !p.genero || p.genero.toLowerCase() === 'hembra');
+        const mList = allPorcinos.filter((p) => p.genero?.toLowerCase() === 'macho');
+        setHembras(fList.length > 0 ? fList : allPorcinos);
+        setMachos(mList);
 
-      const allPorcinos = Array.isArray(porcinosRes) ? porcinosRes : porcinosRes.data || [];
-      const fList = allPorcinos.filter((p) => !p.genero || p.genero.toLowerCase() === 'hembra');
-      const mList = allPorcinos.filter((p) => p.genero?.toLowerCase() === 'macho');
-      setHembras(fList.length > 0 ? fList : allPorcinos);
-      setMachos(mList);
+        if (!createForm.porcino_id && (fList.length > 0 || allPorcinos.length > 0)) {
+          const firstHembra = fList[0] || allPorcinos[0];
+          setCreateForm((prev) => ({ ...prev, porcino_id: String(getPorcinoId(firstHembra)) }));
+        }
+      }
 
-      if (!createForm.porcino_id && (fList.length > 0 || allPorcinos.length > 0)) {
-        const firstHembra = fList[0] || allPorcinos[0];
-        setCreateForm((prev) => ({ ...prev, porcino_id: String(getPorcinoId(firstHembra)) }));
+      if (alertasRes.status === 'fulfilled') {
+        setAlertas(Array.isArray(alertasRes.value) ? alertasRes.value : alertasRes.value?.data || []);
+      } else {
+        setAlertas([]);
+      }
+
+      if (ciclosRes.status === 'fulfilled') {
+        setCiclos(Array.isArray(ciclosRes.value) ? ciclosRes.value : ciclosRes.value?.data || []);
+      } else {
+        setCiclos([]);
+        setAlert({ type: 'danger', message: ciclosRes.reason?.message || 'Error al cargar ciclos reproductivos' });
       }
     } catch (err) {
       setAlert({ type: 'danger', message: err.message || 'Error al cargar ciclos reproductivos' });
@@ -135,12 +147,12 @@ export const CiclosPage = () => {
     setEditingCiclo(ciclo);
     setUpdateForm({
       estado: ciclo.estado === 'Gestante' ? 'Lactancia' : ciclo.estado,
-      fecha_parto_real: ciclo.fecha_parto_real || (ciclo.estado === 'Gestante' ? hoy : ''),
+      fecha_parto_real: ciclo.fecha_parto || ciclo.fecha_parto_real || (ciclo.estado === 'Gestante' ? hoy : ''),
       fecha_destete: ciclo.fecha_destete || '',
       nacidos_vivos: ciclo.nacidos_vivos || 0,
       nacidos_muertos: ciclo.nacidos_muertos || 0,
       destetados: ciclo.destetados || 0,
-      observaciones: ciclo.observaciones || ''
+      observaciones: ciclo.notas || ciclo.observaciones || ''
     });
     setIsUpdateModal(true);
   };
@@ -362,9 +374,9 @@ export const CiclosPage = () => {
                         <td>{c.fecha_servicio}</td>
                         <td>
                           <strong>{c.fecha_probable_parto}</strong>
-                          {c.fecha_parto_real && (
+                          {(c.fecha_parto || c.fecha_parto_real) && (
                             <div style={{ fontSize: '0.76rem', color: '#34d399' }}>
-                              Real: {c.fecha_parto_real}
+                              Real: {c.fecha_parto || c.fecha_parto_real}
                             </div>
                           )}
                         </td>

@@ -8,6 +8,20 @@ async function porcinoHasIdCorral() {
   return cachedPorcinoHasCorral;
 }
 
+let cachedLotesNotesCol = undefined;
+async function getLotesNotesCol() {
+  if (cachedLotesNotesCol !== undefined) return cachedLotesNotesCol;
+  const cols = (await getTableColumns(pool, 'lotes').catch(() => [])).map((c) => c.COLUMN_NAME);
+  cachedLotesNotesCol = cols.length === 0
+    ? 'notas'
+    : cols.includes('notas')
+      ? 'notas'
+      : cols.includes('observaciones')
+        ? 'observaciones'
+        : null;
+  return cachedLotesNotesCol;
+}
+
 /**
  * Calcular métricas zootécnicas (ICA, GDP y costo por kg ganado) para una lista de lotes
  */
@@ -89,6 +103,11 @@ async function enrichLotesMetrics(lotes) {
 
 async function getAllLotes() {
   const { corrales: corralPk } = await getSchemaKeys();
+  const notesCol = await getLotesNotesCol();
+  const notesSelect = notesCol
+    ? `l.\`${notesCol}\` AS notas, l.\`${notesCol}\` AS observaciones`
+    : 'NULL AS notas, NULL AS observaciones';
+
   const [rows] = await pool.execute(
     `SELECT
        l.id,
@@ -101,7 +120,7 @@ async function getAllLotes() {
        DATE_FORMAT(l.fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
        DATE_FORMAT(l.fecha_cierre, '%Y-%m-%d') AS fecha_cierre,
        l.estado,
-       l.observaciones
+       ${notesSelect}
      FROM lotes l
      LEFT JOIN corrales c ON l.corral_id = c.\`${corralPk}\`
      ORDER BY l.estado ASC, l.id DESC`
@@ -112,7 +131,12 @@ async function getAllLotes() {
 
 async function getLoteById(id) {
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
+  const notesCol = await getLotesNotesCol();
+  const notesSelect = notesCol
+    ? `l.\`${notesCol}\` AS notas, l.\`${notesCol}\` AS observaciones`
+    : 'NULL AS notas, NULL AS observaciones';
   const loteId = Number(id);
+
   const [rows] = await pool.execute(
     `SELECT
        l.id,
@@ -125,7 +149,7 @@ async function getLoteById(id) {
        DATE_FORMAT(l.fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
        DATE_FORMAT(l.fecha_cierre, '%Y-%m-%d') AS fecha_cierre,
        l.estado,
-       l.observaciones
+       ${notesSelect}
      FROM lotes l
      LEFT JOIN corrales c ON l.corral_id = c.\`${corralPk}\`
      WHERE l.id = ?
@@ -167,18 +191,31 @@ async function getLoteById(id) {
 }
 
 async function createLote(datos) {
-  const { codigo, nombre, etapa, corral_id, fecha_inicio, observaciones } = datos;
+  const notesCol = await getLotesNotesCol();
+  const { codigo, nombre, etapa, corral_id, fecha_inicio, notas, observaciones } = datos;
+  const textoNota = notas !== undefined ? notas : observaciones;
+
+  const cols = ['codigo', 'nombre', 'etapa', 'corral_id', 'fecha_inicio', 'estado'];
+  const vals = [
+    String(codigo).trim(),
+    String(nombre).trim(),
+    etapa || 'Levante',
+    corral_id ? Number(corral_id) : null,
+    fecha_inicio || new Date().toISOString().slice(0, 10),
+    'Activo'
+  ];
+
+  if (notesCol) {
+    cols.push(notesCol);
+    vals.push(textoNota ? String(textoNota).trim() : null);
+  }
+
+  const placeholders = cols.map(() => '?').join(', ');
+  const colsSql = cols.map((c) => `\`${c}\``).join(', ');
+
   const [result] = await pool.execute(
-    `INSERT INTO lotes (codigo, nombre, etapa, corral_id, fecha_inicio, estado, observaciones)
-     VALUES (?, ?, ?, ?, ?, 'Activo', ?)`,
-    [
-      String(codigo).trim(),
-      String(nombre).trim(),
-      etapa || 'Levante',
-      corral_id ? Number(corral_id) : null,
-      fecha_inicio || new Date().toISOString().slice(0, 10),
-      observaciones ? String(observaciones).trim() : null
-    ]
+    `INSERT INTO lotes (${colsSql}) VALUES (${placeholders})`,
+    vals
   );
 
   return await getLoteById(result.insertId);
@@ -186,6 +223,7 @@ async function createLote(datos) {
 
 async function updateLote(id, datos) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
+  const notesCol = await getLotesNotesCol();
   const loteId = Number(id);
   const connection = await pool.getConnection();
 
@@ -205,21 +243,37 @@ async function updateLote(id, datos) {
       ? (datos.fecha_cierre || curr.fecha_cierre || new Date().toISOString().slice(0, 10))
       : null;
 
+    const textoNota = datos.notas !== undefined ? datos.notas : datos.observaciones;
+
+    const setClauses = [
+      'codigo = ?',
+      'nombre = ?',
+      'etapa = ?',
+      'corral_id = ?',
+      'fecha_inicio = ?',
+      'fecha_cierre = ?',
+      'estado = ?'
+    ];
+    const params = [
+      datos.codigo !== undefined ? String(datos.codigo).trim() : curr.codigo,
+      datos.nombre !== undefined ? String(datos.nombre).trim() : curr.nombre,
+      datos.etapa || curr.etapa,
+      datos.corral_id !== undefined ? (datos.corral_id ? Number(datos.corral_id) : null) : curr.corral_id,
+      datos.fecha_inicio || curr.fecha_inicio,
+      fechaCierre,
+      nuevoEstado
+    ];
+
+    if (notesCol) {
+      setClauses.push(`\`${notesCol}\` = ?`);
+      params.push(textoNota !== undefined ? textoNota : curr[notesCol]);
+    }
+
+    params.push(loteId);
+
     await connection.execute(
-      `UPDATE lotes
-       SET codigo = ?, nombre = ?, etapa = ?, corral_id = ?, fecha_inicio = ?, fecha_cierre = ?, estado = ?, observaciones = ?
-       WHERE id = ?`,
-      [
-        datos.codigo !== undefined ? String(datos.codigo).trim() : curr.codigo,
-        datos.nombre !== undefined ? String(datos.nombre).trim() : curr.nombre,
-        datos.etapa || curr.etapa,
-        datos.corral_id !== undefined ? (datos.corral_id ? Number(datos.corral_id) : null) : curr.corral_id,
-        datos.fecha_inicio || curr.fecha_inicio,
-        fechaCierre,
-        nuevoEstado,
-        datos.observaciones !== undefined ? datos.observaciones : curr.observaciones,
-        loteId
-      ]
+      `UPDATE lotes SET ${setClauses.join(', ')} WHERE id = ?`,
+      params
     );
 
     if (nuevoEstado === 'Cerrado') {

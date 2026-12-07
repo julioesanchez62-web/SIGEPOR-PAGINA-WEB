@@ -47,20 +47,29 @@ export const LotesPage = () => {
   const loadData = async (keepLoteId = selectedLote?.id) => {
     try {
       setLoading(true);
-      const [lotesRes, porcinosRes, corralesRes] = await Promise.all([
+      const [lotesRes, porcinosRes, corralesRes] = await Promise.allSettled([
         lotesService.getAll(),
-        porcinosService.getAll().catch(() => []),
-        inventarioService.getCorrales().catch(() => [])
+        porcinosService.getAll(),
+        inventarioService.getCorrales()
       ]);
 
-      const lotesList = Array.isArray(lotesRes) ? lotesRes : lotesRes.data || [];
-      setLotes(lotesList);
-      setPorcinos(Array.isArray(porcinosRes) ? porcinosRes : porcinosRes.data || []);
-      setCorrales(Array.isArray(corralesRes) ? corralesRes : corralesRes.data || []);
+      if (porcinosRes.status === 'fulfilled') {
+        setPorcinos(Array.isArray(porcinosRes.value) ? porcinosRes.value : porcinosRes.value?.data || []);
+      }
+      if (corralesRes.status === 'fulfilled') {
+        setCorrales(Array.isArray(corralesRes.value) ? corralesRes.value : corralesRes.value?.data || []);
+      }
 
-      if (keepLoteId) {
-        const detailRes = await lotesService.getById(keepLoteId).catch(() => null);
-        setSelectedLote(detailRes?.data || detailRes || null);
+      if (lotesRes.status === 'fulfilled') {
+        const lotesList = Array.isArray(lotesRes.value) ? lotesRes.value : lotesRes.value?.data || [];
+        setLotes(lotesList);
+        if (keepLoteId) {
+          const detailRes = await lotesService.getById(keepLoteId).catch(() => null);
+          setSelectedLote(detailRes?.data || detailRes || null);
+        }
+      } else {
+        setLotes([]);
+        setAlert({ type: 'danger', message: lotesRes.reason?.message || 'Error al cargar lotes' });
       }
     } catch (err) {
       setAlert({ type: 'danger', message: err.message || 'Error al cargar lotes' });
@@ -92,7 +101,7 @@ export const LotesPage = () => {
         corral_id: lote.corral_id || lote.id_corral || '',
         fecha_inicio: lote.fecha_inicio || new Date().toISOString().slice(0, 10),
         estado: lote.estado || 'Activo',
-        observaciones: lote.observaciones || ''
+        observaciones: lote.notas || lote.observaciones || ''
       });
     } else {
       setEditingLoteId(null);

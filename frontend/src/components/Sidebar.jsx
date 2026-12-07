@@ -50,8 +50,8 @@ export const Sidebar = () => {
     },
     {
       to: '/inventario',
-      label: 'Inventario',
-      icon: '📦',
+      label: 'Corrales y Proveedores',
+      icon: '🏠',
       roles: [ROLES.ADMIN, ROLES.VETERINARIO, ROLES.EMPLEADO]
     },
     {
