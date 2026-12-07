@@ -40,11 +40,11 @@ router.get('/:id', async (req, res, next) => {
 // POST /api/lotes
 router.post('/', requireRole(['Administrador', 'Veterinario', 'Empleado']), async (req, res, next) => {
   try {
-    const { codigo, nombre } = req.body;
-    if (!codigo || !nombre) {
+    const { nombre } = req.body;
+    if (!nombre || String(nombre).trim() === '') {
       return res.status(400).json({
         status: 'fail',
-        message: 'El código y el nombre del lote son obligatorios.'
+        message: 'El nombre del lote es obligatorio.'
       });
     }
 

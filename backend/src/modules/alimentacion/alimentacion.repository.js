@@ -517,9 +517,167 @@ async function deleteSuministro(id, usuarioId = null) {
   }
 }
 
+/**
+ * Editar insumo y ajustar stock disponible registrando movimiento 'Ajuste' en Kardex
+ */
+async function updateInsumo(id, datos) {
+  const { unitCol, hasStockMin, hasCostoUnit, hasProveedorId } = await getInsumosSchema();
+  const idNum = Number(id);
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [rows] = await connection.execute(
+      'SELECT * FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE',
+      [idNum]
+    );
+    if (rows.length === 0) {
+      const err = new Error(`El insumo #${idNum} no existe.`);
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const curr = rows[0];
+    const stockAnterior = Number(curr.stock_actual || 0);
+    const nuevoStock = datos.stock_actual !== undefined && datos.stock_actual !== null && datos.stock_actual !== ''
+      ? Number(datos.stock_actual)
+      : stockAnterior;
+
+    if (Number.isNaN(nuevoStock) || nuevoStock < 0) {
+      const err = new Error('El stock disponible no puede ser negativo.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const nuevoNombre = datos.nombre !== undefined ? String(datos.nombre).trim() : curr.nombre;
+    const setClauses = ['nombre = ?', 'stock_actual = ?'];
+    const params = [nuevoNombre, nuevoStock];
+
+    const unidadInput = datos.unidad_medida !== undefined ? datos.unidad_medida : datos.unidad;
+    if (unitCol && unidadInput !== undefined) {
+      setClauses.push(`\`${unitCol}\` = ?`);
+      params.push(String(unidadInput || 'kg').trim());
+    }
+    if (hasStockMin && datos.stock_minimo !== undefined) {
+      setClauses.push('stock_minimo = ?');
+      params.push(Number(datos.stock_minimo || 0));
+    }
+    const costoFinal = hasCostoUnit && datos.costo_unitario !== undefined
+      ? Number(datos.costo_unitario || 0)
+      : Number(curr.costo_unitario || 0);
+    if (hasCostoUnit && datos.costo_unitario !== undefined) {
+      setClauses.push('costo_unitario = ?');
+      params.push(costoFinal);
+    }
+    if (hasProveedorId && datos.proveedor_id !== undefined) {
+      setClauses.push('proveedor_id = ?');
+      params.push(datos.proveedor_id ? Number(datos.proveedor_id) : null);
+    }
+
+    params.push(idNum);
+    await connection.execute(
+      `UPDATE insumos SET ${setClauses.join(', ')} WHERE id = ?`,
+      params
+    );
+
+    const delta = Number((nuevoStock - stockAnterior).toFixed(2));
+    if (Math.abs(delta) > 0.0001) {
+      const signo = delta > 0 ? `+${delta.toFixed(2)}` : delta.toFixed(2);
+      const motivo = datos.motivo_ajuste ? ` (${String(datos.motivo_ajuste).trim()})` : '';
+      await insertMovimiento(connection, {
+        insumoId: idNum,
+        tipo: 'Ajuste',
+        cantidad: Math.abs(delta),
+        costoUnitario: costoFinal,
+        referencia: `Ajuste de stock (${signo}): ${stockAnterior.toFixed(2)} → ${nuevoStock.toFixed(2)}${motivo}`,
+        usuarioId: datos.usuario_id
+      });
+    }
+
+    await connection.commit();
+    const insumos = await getAllInsumos();
+    return insumos.find((i) => Number(i.id) === idNum) || { id: idNum, nombre: nuevoNombre, stock_actual: nuevoStock };
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') {
+      const dupErr = new Error('Ya existe otro insumo con ese nombre.');
+      dupErr.statusCode = 409;
+      throw dupErr;
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+/**
+ * Eliminar insumo (definitivo si no tiene suministros asociados; desactivar o informar si tiene historial)
+ */
+async function deleteInsumo(id) {
+  const { hasActivo } = await getInsumosSchema();
+  const alimSchema = await getAlimentacionSchema();
+  const idNum = Number(id);
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [rows] = await connection.execute(
+      'SELECT id, nombre FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE',
+      [idNum]
+    );
+    if (rows.length === 0) {
+      const err = new Error(`El insumo #${idNum} no existe.`);
+      err.statusCode = 404;
+      throw err;
+    }
+
+    let countSuministros = 0;
+    if (alimSchema.hasIdInsumo) {
+      const [cntRows] = await connection.execute(
+        'SELECT COUNT(*) AS cnt FROM alimentacion WHERE id_insumo = ?',
+        [idNum]
+      );
+      countSuministros = Number(cntRows[0]?.cnt || 0);
+    }
+
+    if (countSuministros > 0) {
+      if (hasActivo) {
+        await connection.execute('UPDATE insumos SET activo = 0 WHERE id = ?', [idNum]);
+        await connection.commit();
+        return {
+          softDeleted: true,
+          message: `Insumo '${rows[0].nombre}' desactivado (tiene ${countSuministros} suministro(s) en historial).`
+        };
+      }
+      const err = new Error(
+        `No se puede eliminar '${rows[0].nombre}' porque tiene ${countSuministros} suministro(s) asociado(s) en el historial.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
+    await connection.execute('DELETE FROM movimientos_insumos WHERE insumo_id = ?', [idNum]);
+    await connection.execute('DELETE FROM insumos WHERE id = ?', [idNum]);
+    await connection.commit();
+    return {
+      softDeleted: false,
+      message: `Insumo '${rows[0].nombre}' eliminado definitivamente del inventario.`
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 module.exports = {
   getAllInsumos,
   createInsumo,
+  updateInsumo,
+  deleteInsumo,
   registrarEntradaStock,
   getMovimientos,
   getAllSuministros,

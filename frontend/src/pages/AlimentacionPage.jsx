@@ -23,8 +23,11 @@ export const AlimentacionPage = () => {
 
   const [isSuministroModal, setIsSuministroModal] = useState(false);
   const [isInsumoModal, setIsInsumoModal] = useState(false);
+  const [isEditInsumoModal, setIsEditInsumoModal] = useState(false);
   const [isEntradaModal, setIsEntradaModal] = useState(false);
   const [selectedInsumoEntrada, setSelectedInsumoEntrada] = useState(null);
+  const [editingInsumo, setEditingInsumo] = useState(null);
+  const [modalError, setModalError] = useState(null);
 
   const [suministroForm, setSuministroForm] = useState({
     id_insumo: '',
@@ -50,6 +53,17 @@ export const AlimentacionPage = () => {
     referencia: 'Compra de reposición'
   });
 
+  const [editInsumoForm, setEditInsumoForm] = useState({
+    nombre: '',
+    unidad_medida: 'kg',
+    stock_actual: 0,
+    stock_minimo: 50,
+    costo_unitario: 0,
+    proveedor_id: '',
+    motivo_ajuste: ''
+  });
+
+  const isAdmin = hasRole([ROLES.ADMIN]);
   const canManage = hasRole([ROLES.ADMIN, ROLES.EMPLEADO, ROLES.VETERINARIO]);
   const canDelete = hasRole([ROLES.ADMIN, ROLES.VETERINARIO]);
 
@@ -79,11 +93,13 @@ export const AlimentacionPage = () => {
       }
 
       const firstErr = [sumRes, insRes, movRes].find((r) => r.status === 'rejected');
-      if (firstErr) {
+      if (firstErr && !firstErr.reason?.originalError) {
         setAlert({ type: 'danger', message: firstErr.reason?.message || 'Error al cargar alimentación e insumos' });
       }
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al cargar alimentación e insumos' });
+      if (!err?.originalError) {
+        setAlert({ type: 'danger', message: err.message || 'Error al cargar alimentación e insumos' });
+      }
     } finally {
       setLoading(false);
     }
@@ -94,6 +110,8 @@ export const AlimentacionPage = () => {
   }, []);
 
   const handleOpenSuministroModal = () => {
+    setModalError(null);
+    setAlert(null);
     setSuministroForm({
       id_insumo: insumos[0] ? String(insumos[0].id) : '',
       cantidad: '',
@@ -107,6 +125,7 @@ export const AlimentacionPage = () => {
 
   const handleSubmitSuministro = async (e) => {
     e.preventDefault();
+    setModalError(null);
     try {
       await alimentacionService.create({
         id_insumo: Number(suministroForm.id_insumo),
@@ -120,7 +139,7 @@ export const AlimentacionPage = () => {
       setIsSuministroModal(false);
       await loadData();
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'No se pudo registrar el suministro' });
+      setModalError(err.message || 'No se pudo registrar el suministro');
     }
   };
 
@@ -133,12 +152,15 @@ export const AlimentacionPage = () => {
       setAlert({ type: 'success', message: 'Suministro eliminado y stock devuelto al inventario.' });
       await loadData();
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al eliminar suministro' });
+      if (!err?.originalError) {
+        setAlert({ type: 'danger', message: err.message || 'Error al eliminar suministro' });
+      }
     }
   };
 
   const handleSubmitInsumo = async (e) => {
     e.preventDefault();
+    setModalError(null);
     try {
       await alimentacionService.createInsumo({
         ...insumoForm,
@@ -159,11 +181,71 @@ export const AlimentacionPage = () => {
       });
       await loadData();
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al crear insumo' });
+      setModalError(err.message || 'Error al crear insumo');
+    }
+  };
+
+  const handleOpenEditInsumo = (insumo) => {
+    setModalError(null);
+    setAlert(null);
+    setEditingInsumo(insumo);
+    setEditInsumoForm({
+      nombre: insumo.nombre || '',
+      unidad_medida: insumo.unidad_medida || 'kg',
+      stock_actual: Number(insumo.stock_actual || 0),
+      stock_minimo: Number(insumo.stock_minimo || 0),
+      costo_unitario: Number(insumo.costo_unitario || 0),
+      proveedor_id: insumo.proveedor_id ? String(insumo.proveedor_id) : '',
+      motivo_ajuste: ''
+    });
+    setIsEditInsumoModal(true);
+  };
+
+  const handleSubmitEditInsumo = async (e) => {
+    e.preventDefault();
+    if (!editingInsumo) return;
+    setModalError(null);
+    try {
+      await alimentacionService.updateInsumo(editingInsumo.id, {
+        nombre: editInsumoForm.nombre,
+        unidad_medida: editInsumoForm.unidad_medida,
+        stock_actual: Number(editInsumoForm.stock_actual),
+        stock_minimo: Number(editInsumoForm.stock_minimo || 0),
+        costo_unitario: Number(editInsumoForm.costo_unitario || 0),
+        proveedor_id: editInsumoForm.proveedor_id ? Number(editInsumoForm.proveedor_id) : null,
+        motivo_ajuste: editInsumoForm.motivo_ajuste
+      });
+      setAlert({
+        type: 'success',
+        message: `Insumo '${editInsumoForm.nombre}' actualizado correctamente.`
+      });
+      setIsEditInsumoModal(false);
+      setEditingInsumo(null);
+      await loadData();
+    } catch (err) {
+      setModalError(err.message || 'Error al actualizar insumo');
+    }
+  };
+
+  const handleDeleteInsumo = async (insumo) => {
+    if (!window.confirm(`¿Confirma eliminar el insumo '${insumo.nombre}' de la bodega?`)) return;
+    try {
+      const res = await alimentacionService.deleteInsumo(insumo.id);
+      setAlert({
+        type: 'success',
+        message: res.message || `Insumo '${insumo.nombre}' eliminado correctamente.`
+      });
+      await loadData();
+    } catch (err) {
+      if (!err?.originalError) {
+        setAlert({ type: 'danger', message: err.message || 'Error al eliminar insumo' });
+      }
     }
   };
 
   const handleOpenEntrada = (insumo) => {
+    setModalError(null);
+    setAlert(null);
     setSelectedInsumoEntrada(insumo);
     setEntradaForm({
       cantidad: '',
@@ -176,6 +258,7 @@ export const AlimentacionPage = () => {
   const handleSubmitEntrada = async (e) => {
     e.preventDefault();
     if (!selectedInsumoEntrada) return;
+    setModalError(null);
     try {
       await alimentacionService.registrarEntrada(selectedInsumoEntrada.id, {
         cantidad: Number(entradaForm.cantidad),
@@ -189,7 +272,7 @@ export const AlimentacionPage = () => {
       setIsEntradaModal(false);
       await loadData();
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al registrar entrada de stock' });
+      setModalError(err.message || 'Error al registrar entrada de stock');
     }
   };
 
@@ -214,7 +297,7 @@ export const AlimentacionPage = () => {
             <button className="btn btn-primary" onClick={handleOpenSuministroModal}>
               🌾 Registrar Suministro
             </button>
-            <button className="btn btn-secondary" onClick={() => setIsInsumoModal(true)}>
+            <button className="btn btn-secondary" onClick={() => { setModalError(null); setAlert(null); setIsInsumoModal(true); }}>
               📦 Nuevo Insumo
             </button>
           </div>
@@ -402,14 +485,34 @@ export const AlimentacionPage = () => {
                             {bajo ? '⚠️ Stock Bajo' : 'Disponible'}
                           </span>
                         </td>
-                        {canManage && (
-                          <td style={{ textAlign: 'right' }}>
-                            <button
-                              className="btn btn-primary btn-sm"
-                              onClick={() => handleOpenEntrada(i)}
-                            >
-                              ➕ Entrada Stock
-                            </button>
+                        {(canManage || isAdmin) && (
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {canManage && (
+                              <button
+                                className="btn btn-primary btn-sm"
+                                style={{ marginRight: isAdmin ? '0.4rem' : 0 }}
+                                onClick={() => handleOpenEntrada(i)}
+                              >
+                                ➕ Entrada Stock
+                              </button>
+                            )}
+                            {isAdmin && (
+                              <>
+                                <button
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ marginRight: '0.4rem' }}
+                                  onClick={() => handleOpenEditInsumo(i)}
+                                >
+                                  ✏️ Editar
+                                </button>
+                                <button
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => handleDeleteInsumo(i)}
+                                >
+                                  🗑️ Eliminar
+                                </button>
+                              </>
+                            )}
                           </td>
                         )}
                       </tr>
@@ -476,10 +579,11 @@ export const AlimentacionPage = () => {
       {/* Modal Registrar Suministro */}
       <Modal
         isOpen={isSuministroModal}
-        onClose={() => setIsSuministroModal(false)}
+        onClose={() => { setModalError(null); setIsSuministroModal(false); }}
         title="Registrar Suministro de Alimento"
       >
         <form onSubmit={handleSubmitSuministro}>
+          <Alert type="danger" message={modalError} onClose={() => setModalError(null)} />
           <div className="form-group">
             <label className="form-label">Insumo del Inventario</label>
             <select
@@ -594,10 +698,11 @@ export const AlimentacionPage = () => {
       {/* Modal Nuevo Insumo */}
       <Modal
         isOpen={isInsumoModal}
-        onClose={() => setIsInsumoModal(false)}
+        onClose={() => { setModalError(null); setIsInsumoModal(false); }}
         title="Registrar Nuevo Insumo"
       >
         <form onSubmit={handleSubmitInsumo}>
+          <Alert type="danger" message={modalError} onClose={() => setModalError(null)} />
           <div className="form-grid-2">
             <div className="form-group">
               <label className="form-label">Nombre del Insumo</label>
@@ -690,10 +795,11 @@ export const AlimentacionPage = () => {
       {/* Modal Entrada de Stock */}
       <Modal
         isOpen={isEntradaModal}
-        onClose={() => setIsEntradaModal(false)}
+        onClose={() => { setModalError(null); setIsEntradaModal(false); }}
         title={`Registrar Entrada — ${selectedInsumoEntrada?.nombre || ''}`}
       >
         <form onSubmit={handleSubmitEntrada}>
+          <Alert type="danger" message={modalError} onClose={() => setModalError(null)} />
           <div className="form-grid-2">
             <div className="form-group">
               <label className="form-label">Cantidad Ingresada ({selectedInsumoEntrada?.unidad_medida || 'kg'})</label>
@@ -732,11 +838,128 @@ export const AlimentacionPage = () => {
           </div>
 
           <div className="modal-footer" style={{ padding: '1rem 0 0' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setIsEntradaModal(false)}>
+            <button type="button" className="btn btn-secondary" onClick={() => { setModalError(null); setIsEntradaModal(false); }}>
               Cancelar
             </button>
             <button type="submit" className="btn btn-primary">
               ➕ Sumar al Stock
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Editar Insumo / Corregir Stock (Solo Administrador) */}
+      <Modal
+        isOpen={isEditInsumoModal}
+        onClose={() => { setModalError(null); setIsEditInsumoModal(false); }}
+        title={`Editar Insumo y Stock — ${editingInsumo?.nombre || ''}`}
+      >
+        <form onSubmit={handleSubmitEditInsumo}>
+          <Alert type="danger" message={modalError} onClose={() => setModalError(null)} />
+
+          <div className="prod-info-box">
+            ℹ️ Si modificas el <strong>Stock Disponible en Bodega</strong>, se registrará automáticamente un movimiento de <strong>Ajuste</strong> en el Kardex con la diferencia.
+          </div>
+
+          <div className="form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Nombre del Insumo</label>
+              <input
+                type="text"
+                className="form-control"
+                required
+                value={editInsumoForm.nombre}
+                onChange={(e) => setEditInsumoForm({ ...editInsumoForm, nombre: e.target.value })}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Unidad de Medida</label>
+              <input
+                type="text"
+                className="form-control"
+                value={editInsumoForm.unidad_medida}
+                onChange={(e) => setEditInsumoForm({ ...editInsumoForm, unidad_medida: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Stock Disponible en Bodega</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                className="form-control"
+                required
+                value={editInsumoForm.stock_actual}
+                onChange={(e) => setEditInsumoForm({ ...editInsumoForm, stock_actual: e.target.value })}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Stock Mínimo (Alerta)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                className="form-control"
+                value={editInsumoForm.stock_minimo}
+                onChange={(e) => setEditInsumoForm({ ...editInsumoForm, stock_minimo: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Costo Unitario ($)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                className="form-control"
+                value={editInsumoForm.costo_unitario}
+                onChange={(e) => setEditInsumoForm({ ...editInsumoForm, costo_unitario: e.target.value })}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Proveedor</label>
+              <select
+                className="form-control"
+                value={editInsumoForm.proveedor_id}
+                onChange={(e) => setEditInsumoForm({ ...editInsumoForm, proveedor_id: e.target.value })}
+              >
+                <option value="">Sin proveedor específico</option>
+                {proveedores.map((pr) => (
+                  <option key={pr.id} value={pr.id}>{pr.nombre}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Motivo de Corrección / Ajuste (Opcional)</label>
+            <input
+              type="text"
+              className="form-control"
+              placeholder="Ej: Corrección de error de digitación en conteo físico"
+              value={editInsumoForm.motivo_ajuste}
+              onChange={(e) => setEditInsumoForm({ ...editInsumoForm, motivo_ajuste: e.target.value })}
+            />
+          </div>
+
+          <div className="modal-footer" style={{ padding: '1rem 0 0' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => { setModalError(null); setIsEditInsumoModal(false); }}
+            >
+              Cancelar
+            </button>
+            <button type="submit" className="btn btn-primary">
+              💾 Guardar Cambios
             </button>
           </div>
         </form>

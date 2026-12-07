@@ -68,6 +68,43 @@ router.post('/insumos/:id/entrada', requireRole(['Administrador', 'Empleado', 'V
   }
 });
 
+router.put('/insumos/:id', requireRole(['Administrador']), async (req, res, next) => {
+  try {
+    if (req.body.nombre !== undefined && String(req.body.nombre).trim() === '') {
+      return res.status(400).json({
+        status: 'fail',
+        message: 'El nombre del insumo no puede quedar vacío.'
+      });
+    }
+
+    const actualizado = await repository.updateInsumo(req.params.id, {
+      ...req.body,
+      usuario_id: req.user?.id_usuario || req.user?.id || null
+    });
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Insumo y stock actualizados correctamente.',
+      data: actualizado
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete('/insumos/:id', requireRole(['Administrador']), async (req, res, next) => {
+  try {
+    const result = await repository.deleteInsumo(req.params.id);
+    return res.status(200).json({
+      status: 'success',
+      message: result.message,
+      softDeleted: result.softDeleted
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/movimientos', async (req, res, next) => {
   try {
     const movimientos = await repository.getMovimientos(req.query.insumo_id || null);

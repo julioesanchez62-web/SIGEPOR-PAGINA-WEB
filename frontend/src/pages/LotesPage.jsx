@@ -20,6 +20,7 @@ export const LotesPage = () => {
   const [corrales, setCorrales] = useState([]);
   const [loading, setLoading] = useState(true);
   const [alert, setAlert] = useState(null);
+  const [modalError, setModalError] = useState(null);
 
   const [isLoteModal, setIsLoteModal] = useState(false);
   const [editingLoteId, setEditingLoteId] = useState(null);
@@ -69,10 +70,14 @@ export const LotesPage = () => {
         }
       } else {
         setLotes([]);
-        setAlert({ type: 'danger', message: lotesRes.reason?.message || 'Error al cargar lotes' });
+        if (!lotesRes.reason?.originalError) {
+          setAlert({ type: 'danger', message: lotesRes.reason?.message || 'Error al cargar lotes' });
+        }
       }
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al cargar lotes' });
+      if (!err?.originalError) {
+        setAlert({ type: 'danger', message: err.message || 'Error al cargar lotes' });
+      }
     } finally {
       setLoading(false);
     }
@@ -84,18 +89,35 @@ export const LotesPage = () => {
 
   const handleSelectLote = async (loteId) => {
     try {
+      setAlert(null);
       const res = await lotesService.getById(loteId);
       setSelectedLote(res?.data || res);
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error cargando detalle del lote' });
+      if (!err?.originalError) {
+        setAlert({ type: 'danger', message: err.message || 'Error cargando detalle del lote' });
+      }
     }
   };
 
+  const handleCloseLoteModal = () => {
+    setModalError(null);
+    setAlert(null);
+    setIsLoteModal(false);
+  };
+
+  const handleCloseAssignModal = () => {
+    setModalError(null);
+    setAlert(null);
+    setIsAssignModal(false);
+  };
+
   const handleOpenLoteModal = (lote = null) => {
+    setModalError(null);
+    setAlert(null);
     if (lote) {
       setEditingLoteId(lote.id);
       setLoteForm({
-        codigo: lote.codigo || '',
+        codigo: lote.codigo || lote.codigo_lote || '',
         nombre: lote.nombre || '',
         etapa: lote.etapa || 'Levante',
         corral_id: lote.corral_id || lote.id_corral || '',
@@ -106,7 +128,7 @@ export const LotesPage = () => {
     } else {
       setEditingLoteId(null);
       setLoteForm({
-        codigo: `LOT-${Math.floor(100 + Math.random() * 900)}`,
+        codigo: '',
         nombre: '',
         etapa: 'Levante',
         corral_id: corrales[0] ? String(getCorralId(corrales[0])) : '',
@@ -120,9 +142,11 @@ export const LotesPage = () => {
 
   const handleSubmitLote = async (e) => {
     e.preventDefault();
+    setModalError(null);
     try {
       const payload = {
         ...loteForm,
+        codigo_lote: loteForm.codigo,
         corral_id: loteForm.corral_id ? Number(loteForm.corral_id) : null
       };
       if (editingLoteId) {
@@ -132,14 +156,17 @@ export const LotesPage = () => {
         await lotesService.create(payload);
         setAlert({ type: 'success', message: 'Lote creado exitosamente.' });
       }
+      setModalError(null);
       setIsLoteModal(false);
       await loadData(editingLoteId || selectedLote?.id);
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al guardar lote' });
+      setModalError(err.message || 'Error al guardar lote');
     }
   };
 
   const handleOpenAssignModal = () => {
+    setModalError(null);
+    setAlert(null);
     const firstP = porcinos[0];
     setAssignForm({
       porcino_id: firstP ? String(getPorcinoId(firstP)) : '',
@@ -152,6 +179,7 @@ export const LotesPage = () => {
   const handleAssignPorcino = async (e) => {
     e.preventDefault();
     if (!selectedLote) return;
+    setModalError(null);
     try {
       const res = await lotesService.assignPorcino(selectedLote.id, {
         porcino_id: Number(assignForm.porcino_id),
@@ -159,10 +187,11 @@ export const LotesPage = () => {
         peso_ingreso: assignForm.peso_ingreso ? Number(assignForm.peso_ingreso) : undefined
       });
       setAlert({ type: 'success', message: res.message || 'Porcino asignado al lote correctamente.' });
+      setModalError(null);
       setIsAssignModal(false);
       await loadData(selectedLote.id);
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al asignar porcino al lote' });
+      setModalError(err.message || 'Error al asignar porcino al lote');
     }
   };
 
@@ -174,7 +203,9 @@ export const LotesPage = () => {
       setAlert({ type: 'success', message: `${identificacion} retirado del lote activo.` });
       await loadData(selectedLote.id);
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al retirar porcino' });
+      if (!err?.originalError) {
+        setAlert({ type: 'danger', message: err.message || 'Error al retirar porcino' });
+      }
     }
   };
 
@@ -186,7 +217,9 @@ export const LotesPage = () => {
       setAlert({ type: 'success', message: `Lote ${codigo} eliminado correctamente.` });
       await loadData(null);
     } catch (err) {
-      setAlert({ type: 'danger', message: err.message || 'Error al eliminar lote' });
+      if (!err?.originalError) {
+        setAlert({ type: 'danger', message: err.message || 'Error al eliminar lote' });
+      }
     }
   };
 
@@ -461,17 +494,19 @@ export const LotesPage = () => {
       {/* Modal Crear / Editar Lote */}
       <Modal
         isOpen={isLoteModal}
-        onClose={() => setIsLoteModal(false)}
+        onClose={handleCloseLoteModal}
         title={editingLoteId ? 'Editar Lote' : 'Crear Nuevo Lote'}
       >
         <form onSubmit={handleSubmitLote}>
+          <Alert type="danger" message={modalError} onClose={() => setModalError(null)} />
           <div className="form-grid-2">
             <div className="form-group">
-              <label className="form-label">Código del Lote</label>
+              <label className="form-label">Código del Lote {!editingLoteId && '(Opcional)'}</label>
               <input
                 type="text"
                 className="form-control"
-                required
+                required={Boolean(editingLoteId)}
+                placeholder="Auto: LOTE-0001"
                 value={loteForm.codigo}
                 onChange={(e) => setLoteForm({ ...loteForm, codigo: e.target.value })}
               />
@@ -559,7 +594,7 @@ export const LotesPage = () => {
           </div>
 
           <div className="modal-footer" style={{ padding: '1rem 0 0' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setIsLoteModal(false)}>
+            <button type="button" className="btn btn-secondary" onClick={handleCloseLoteModal}>
               Cancelar
             </button>
             <button type="submit" className="btn btn-primary">
@@ -572,10 +607,11 @@ export const LotesPage = () => {
       {/* Modal Asignar / Trasladar Porcino */}
       <Modal
         isOpen={isAssignModal}
-        onClose={() => setIsAssignModal(false)}
+        onClose={handleCloseAssignModal}
         title={`Asignar Porcino a ${selectedLote?.codigo || 'Lote'}`}
       >
         <form onSubmit={handleAssignPorcino}>
+          <Alert type="danger" message={modalError} onClose={() => setModalError(null)} />
           <div className="prod-info-box">
             ℹ️ Regla de traslado único: si el porcino ya pertenece a otro lote activo, se cerrará su registro anterior automáticamente y se moverá a este lote.
           </div>
@@ -632,7 +668,7 @@ export const LotesPage = () => {
           </div>
 
           <div className="modal-footer" style={{ padding: '1rem 0 0' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => setIsAssignModal(false)}>
+            <button type="button" className="btn btn-secondary" onClick={handleCloseAssignModal}>
               Cancelar
             </button>
             <button type="submit" className="btn btn-primary">

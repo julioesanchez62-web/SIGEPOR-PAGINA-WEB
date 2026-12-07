@@ -114,6 +114,16 @@ export const alimentacionService = {
     return response.data;
   },
 
+  updateInsumo: async (id, data) => {
+    const response = await axiosClient.put(`/alimentacion/insumos/${id}`, data);
+    return response.data;
+  },
+
+  deleteInsumo: async (id) => {
+    const response = await axiosClient.delete(`/alimentacion/insumos/${id}`);
+    return response.data;
+  },
+
   registrarEntrada: async (insumoId, data) => {
     const response = await axiosClient.post(`/alimentacion/insumos/${insumoId}/entrada`, data);
     return response.data;

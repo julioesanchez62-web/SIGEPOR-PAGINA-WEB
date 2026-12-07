@@ -8,18 +8,108 @@ async function porcinoHasIdCorral() {
   return cachedPorcinoHasCorral;
 }
 
-let cachedLotesNotesCol = undefined;
-async function getLotesNotesCol() {
-  if (cachedLotesNotesCol !== undefined) return cachedLotesNotesCol;
+let cachedLotesSchema = null;
+async function getLotesSchema() {
+  if (cachedLotesSchema) return cachedLotesSchema;
   const cols = (await getTableColumns(pool, 'lotes').catch(() => [])).map((c) => c.COLUMN_NAME);
-  cachedLotesNotesCol = cols.length === 0
-    ? 'notas'
-    : cols.includes('notas')
+
+  cachedLotesSchema = {
+    codeCol: cols.length === 0
+      ? 'codigo'
+      : cols.includes('codigo_lote')
+        ? 'codigo_lote'
+        : cols.includes('codigo')
+          ? 'codigo'
+          : null,
+    corralCol: cols.length === 0
+      ? 'corral_id'
+      : cols.includes('corral_id')
+        ? 'corral_id'
+        : cols.includes('id_corral')
+          ? 'id_corral'
+          : null,
+    fechaInicioCol: cols.length === 0
+      ? 'fecha_inicio'
+      : cols.includes('fecha_inicio')
+        ? 'fecha_inicio'
+        : cols.includes('fecha_creacion')
+          ? 'fecha_creacion'
+          : null,
+    fechaCierreCol: cols.length === 0 || cols.includes('fecha_cierre') ? 'fecha_cierre' : null,
+    hasEstado: cols.length === 0 || cols.includes('estado'),
+    hasEtapa: cols.length === 0 || cols.includes('etapa'),
+    notesCol: cols.length === 0
       ? 'notas'
-      : cols.includes('observaciones')
-        ? 'observaciones'
-        : null;
-  return cachedLotesNotesCol;
+      : cols.includes('notas')
+        ? 'notas'
+        : cols.includes('observaciones')
+          ? 'observaciones'
+          : null
+  };
+  return cachedLotesSchema;
+}
+
+let cachedLotePorcinosSchema = null;
+async function getLotePorcinosSchema() {
+  if (cachedLotePorcinosSchema) return cachedLotePorcinosSchema;
+  const cols = (await getTableColumns(pool, 'lote_porcinos').catch(() => [])).map((c) => c.COLUMN_NAME);
+  cachedLotePorcinosSchema = {
+    hasPesoIngreso: cols.includes('peso_ingreso'),
+    hasPesoSalida: cols.includes('peso_salida'),
+    hasFechaIngreso: cols.length === 0 || cols.includes('fecha_ingreso'),
+    hasFechaSalida: cols.length === 0 || cols.includes('fecha_salida')
+  };
+  return cachedLotePorcinosSchema;
+}
+
+let cachedAlimHasLoteCols = null;
+async function getAlimLoteSchema() {
+  if (cachedAlimHasLoteCols) return cachedAlimHasLoteCols;
+  const cols = (await getTableColumns(pool, 'alimentacion').catch(() => [])).map((c) => c.COLUMN_NAME);
+  cachedAlimHasLoteCols = {
+    hasIdLote: cols.includes('id_lote'),
+    hasCostoTotal: cols.includes('costo_total')
+  };
+  return cachedAlimHasLoteCols;
+}
+
+async function generateNextCodigoLote(connection, codeCol) {
+  if (!codeCol) return `LOTE-${String(Date.now()).slice(-4)}`;
+  const [rows] = await connection.execute(
+    `SELECT \`${codeCol}\` AS codigo FROM lotes WHERE \`${codeCol}\` IS NOT NULL AND \`${codeCol}\` <> ''`
+  );
+  let maxNum = 0;
+  for (const r of rows) {
+    const match = String(r.codigo || '').trim().match(/^(?:LOTE-|LOT-)(\d+)$/i);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `LOTE-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+/**
+ * Obtener primer pesaje registrado por porcino para estimar peso inicial cuando lote_porcinos no tiene peso_ingreso
+ */
+async function getFirstWeightsMap() {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT porcino_id, peso_kg, DATE_FORMAT(fecha_pesaje, '%Y-%m-%d') AS fecha_pesaje
+       FROM pesajes
+       ORDER BY fecha_pesaje ASC, id ASC`
+    );
+    const map = new Map();
+    for (const r of rows) {
+      const pid = Number(r.porcino_id);
+      if (!map.has(pid)) {
+        map.set(pid, Number(r.peso_kg || 0));
+      }
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
 }
 
 /**
@@ -28,30 +118,44 @@ async function getLotesNotesCol() {
 async function enrichLotesMetrics(lotes) {
   if (!lotes || lotes.length === 0) return [];
   const { porcinos: porcinoPk } = await getSchemaKeys();
+  const lpSchema = await getLotePorcinosSchema();
+  const alimSchema = await getAlimLoteSchema();
+
+  const lpSelectCols = [
+    'lp.lote_id',
+    'lp.porcino_id',
+    lpSchema.hasFechaIngreso ? "DATE_FORMAT(lp.fecha_ingreso, '%Y-%m-%d') AS fecha_ingreso" : 'CURDATE() AS fecha_ingreso',
+    lpSchema.hasFechaSalida ? "DATE_FORMAT(lp.fecha_salida, '%Y-%m-%d') AS fecha_salida" : 'NULL AS fecha_salida',
+    lpSchema.hasPesoIngreso ? 'lp.peso_ingreso' : 'NULL AS peso_ingreso',
+    lpSchema.hasPesoSalida ? 'lp.peso_salida' : 'NULL AS peso_salida',
+    'p.peso AS peso_actual',
+    lpSchema.hasFechaIngreso && lpSchema.hasFechaSalida
+      ? 'GREATEST(DATEDIFF(COALESCE(lp.fecha_salida, CURDATE()), lp.fecha_ingreso), 1) AS dias_en_lote'
+      : '1 AS dias_en_lote'
+  ];
 
   const [miembros] = await pool.execute(
-    `SELECT
-       lp.lote_id,
-       lp.porcino_id,
-       lp.fecha_ingreso,
-       lp.fecha_salida,
-       lp.peso_ingreso,
-       lp.peso_salida,
-       p.peso AS peso_actual,
-       GREATEST(DATEDIFF(COALESCE(lp.fecha_salida, CURDATE()), lp.fecha_ingreso), 1) AS dias_en_lote
+    `SELECT ${lpSelectCols.join(', ')}
      FROM lote_porcinos lp
      INNER JOIN porcinos p ON lp.porcino_id = p.\`${porcinoPk}\``
   );
 
-  const [consumos] = await pool.execute(
-    `SELECT
-       id_lote,
-       COALESCE(SUM(cantidad), 0) AS alimento_consumido_kg,
-       COALESCE(SUM(costo_total), 0) AS costo_alimento_total
-     FROM alimentacion
-     WHERE id_lote IS NOT NULL
-     GROUP BY id_lote`
-  );
+  const firstWeights = lpSchema.hasPesoIngreso ? new Map() : await getFirstWeightsMap();
+
+  let consumos = [];
+  if (alimSchema.hasIdLote) {
+    const costoExpr = alimSchema.hasCostoTotal ? 'COALESCE(SUM(costo_total), 0)' : '0';
+    const [consRows] = await pool.execute(
+      `SELECT
+         id_lote,
+         COALESCE(SUM(cantidad), 0) AS alimento_consumido_kg,
+         ${costoExpr} AS costo_alimento_total
+       FROM alimentacion
+       WHERE id_lote IS NOT NULL
+       GROUP BY id_lote`
+    );
+    consumos = consRows;
+  }
 
   const consumoMap = new Map();
   for (const c of consumos) {
@@ -71,8 +175,11 @@ async function enrichLotesMetrics(lotes) {
 
     for (const m of delLote) {
       const esActivo = m.fecha_salida === null || m.fecha_salida === undefined;
-      const pesoIni = Number(m.peso_ingreso ?? 0);
-      const pesoFin = Number(esActivo ? (m.peso_actual ?? pesoIni) : (m.peso_salida ?? m.peso_actual ?? pesoIni));
+      const pesoActual = Number(m.peso_actual ?? 0);
+      const pesoIni = m.peso_ingreso !== null && m.peso_ingreso !== undefined
+        ? Number(m.peso_ingreso)
+        : (firstWeights.get(Number(m.porcino_id)) ?? pesoActual);
+      const pesoFin = Number(esActivo ? pesoActual : (m.peso_salida ?? pesoActual));
       gananciaTotalKg += Math.max(0, pesoFin - pesoIni);
       diasAnimalTotal += Number(m.dias_en_lote || 1);
     }
@@ -105,27 +212,28 @@ async function enrichLotesMetrics(lotes) {
 
 async function getAllLotes() {
   const { corrales: corralPk } = await getSchemaKeys();
-  const notesCol = await getLotesNotesCol();
-  const notesSelect = notesCol
-    ? `l.\`${notesCol}\` AS notas, l.\`${notesCol}\` AS observaciones`
-    : 'NULL AS notas, NULL AS observaciones';
+  const s = await getLotesSchema();
+
+  const selectCols = [
+    'l.id',
+    s.codeCol ? `l.\`${s.codeCol}\` AS codigo, l.\`${s.codeCol}\` AS codigo_lote` : "CONCAT('LOTE-', LPAD(l.id, 4, '0')) AS codigo, CONCAT('LOTE-', LPAD(l.id, 4, '0')) AS codigo_lote",
+    'l.nombre',
+    s.hasEtapa ? 'l.etapa' : "'Levante' AS etapa",
+    s.corralCol ? `l.\`${s.corralCol}\` AS corral_id, c.\`${corralPk}\` AS id_corral, c.nombre AS corral_nombre` : 'NULL AS corral_id, NULL AS id_corral, NULL AS corral_nombre',
+    s.fechaInicioCol ? `DATE_FORMAT(l.\`${s.fechaInicioCol}\`, '%Y-%m-%d') AS fecha_inicio` : 'NULL AS fecha_inicio',
+    s.fechaCierreCol ? `DATE_FORMAT(l.\`${s.fechaCierreCol}\`, '%Y-%m-%d') AS fecha_cierre` : 'NULL AS fecha_cierre',
+    s.hasEstado ? 'l.estado' : "'Activo' AS estado",
+    s.notesCol ? `l.\`${s.notesCol}\` AS notas, l.\`${s.notesCol}\` AS observaciones` : 'NULL AS notas, NULL AS observaciones'
+  ];
+
+  const corralJoin = s.corralCol ? `LEFT JOIN corrales c ON l.\`${s.corralCol}\` = c.\`${corralPk}\`` : '';
+  const orderBy = s.hasEstado ? 'ORDER BY l.estado ASC, l.id DESC' : 'ORDER BY l.id DESC';
 
   const [rows] = await pool.execute(
-    `SELECT
-       l.id,
-       l.codigo,
-       l.nombre,
-       l.etapa,
-       l.corral_id,
-       c.\`${corralPk}\` AS id_corral,
-       c.nombre AS corral_nombre,
-       DATE_FORMAT(l.fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
-       DATE_FORMAT(l.fecha_cierre, '%Y-%m-%d') AS fecha_cierre,
-       l.estado,
-       ${notesSelect}
+    `SELECT ${selectCols.join(', ')}
      FROM lotes l
-     LEFT JOIN corrales c ON l.corral_id = c.\`${corralPk}\`
-     ORDER BY l.estado ASC, l.id DESC`
+     ${corralJoin}
+     ${orderBy}`
   );
 
   return await enrichLotesMetrics(rows);
@@ -133,27 +241,28 @@ async function getAllLotes() {
 
 async function getLoteById(id) {
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
-  const notesCol = await getLotesNotesCol();
-  const notesSelect = notesCol
-    ? `l.\`${notesCol}\` AS notas, l.\`${notesCol}\` AS observaciones`
-    : 'NULL AS notas, NULL AS observaciones';
+  const s = await getLotesSchema();
+  const lpSchema = await getLotePorcinosSchema();
   const loteId = Number(id);
 
+  const selectCols = [
+    'l.id',
+    s.codeCol ? `l.\`${s.codeCol}\` AS codigo, l.\`${s.codeCol}\` AS codigo_lote` : "CONCAT('LOTE-', LPAD(l.id, 4, '0')) AS codigo, CONCAT('LOTE-', LPAD(l.id, 4, '0')) AS codigo_lote",
+    'l.nombre',
+    s.hasEtapa ? 'l.etapa' : "'Levante' AS etapa",
+    s.corralCol ? `l.\`${s.corralCol}\` AS corral_id, c.\`${corralPk}\` AS id_corral, c.nombre AS corral_nombre` : 'NULL AS corral_id, NULL AS id_corral, NULL AS corral_nombre',
+    s.fechaInicioCol ? `DATE_FORMAT(l.\`${s.fechaInicioCol}\`, '%Y-%m-%d') AS fecha_inicio` : 'NULL AS fecha_inicio',
+    s.fechaCierreCol ? `DATE_FORMAT(l.\`${s.fechaCierreCol}\`, '%Y-%m-%d') AS fecha_cierre` : 'NULL AS fecha_cierre',
+    s.hasEstado ? 'l.estado' : "'Activo' AS estado",
+    s.notesCol ? `l.\`${s.notesCol}\` AS notas, l.\`${s.notesCol}\` AS observaciones` : 'NULL AS notas, NULL AS observaciones'
+  ];
+
+  const corralJoin = s.corralCol ? `LEFT JOIN corrales c ON l.\`${s.corralCol}\` = c.\`${corralPk}\`` : '';
+
   const [rows] = await pool.execute(
-    `SELECT
-       l.id,
-       l.codigo,
-       l.nombre,
-       l.etapa,
-       l.corral_id,
-       c.\`${corralPk}\` AS id_corral,
-       c.nombre AS corral_nombre,
-       DATE_FORMAT(l.fecha_inicio, '%Y-%m-%d') AS fecha_inicio,
-       DATE_FORMAT(l.fecha_cierre, '%Y-%m-%d') AS fecha_cierre,
-       l.estado,
-       ${notesSelect}
+    `SELECT ${selectCols.join(', ')}
      FROM lotes l
-     LEFT JOIN corrales c ON l.corral_id = c.\`${corralPk}\`
+     ${corralJoin}
      WHERE l.id = ?
      LIMIT 1`,
     [loteId]
@@ -162,29 +271,44 @@ async function getLoteById(id) {
   if (rows.length === 0) return null;
   const [enriched] = await enrichLotesMetrics(rows);
 
-  const [porcinos] = await pool.execute(
-    `SELECT
-       lp.id AS asignacion_id,
-       lp.lote_id,
-       lp.porcino_id,
-       p.\`${porcinoPk}\` AS id_porcino,
-       p.\`${porcinoPk}\` AS id,
-       p.identificacion,
-       p.raza,
-       p.genero,
-       p.estado_salud,
-       p.peso AS peso_actual,
-       lp.peso_ingreso,
-       lp.peso_salida,
-       DATE_FORMAT(lp.fecha_ingreso, '%Y-%m-%d') AS fecha_ingreso,
-       DATE_FORMAT(lp.fecha_salida, '%Y-%m-%d') AS fecha_salida,
-       CASE WHEN lp.fecha_salida IS NULL THEN 1 ELSE 0 END AS activo
+  const firstWeights = lpSchema.hasPesoIngreso ? new Map() : await getFirstWeightsMap();
+  const lpSelectCols = [
+    'lp.id AS asignacion_id',
+    'lp.lote_id',
+    'lp.porcino_id',
+    `p.\`${porcinoPk}\` AS id_porcino`,
+    `p.\`${porcinoPk}\` AS id`,
+    'p.identificacion',
+    'p.raza',
+    'p.genero',
+    'p.estado_salud',
+    'p.peso AS peso_actual',
+    lpSchema.hasPesoIngreso ? 'lp.peso_ingreso' : 'NULL AS peso_ingreso',
+    lpSchema.hasPesoSalida ? 'lp.peso_salida' : 'NULL AS peso_salida',
+    lpSchema.hasFechaIngreso ? "DATE_FORMAT(lp.fecha_ingreso, '%Y-%m-%d') AS fecha_ingreso" : 'NULL AS fecha_ingreso',
+    lpSchema.hasFechaSalida ? "DATE_FORMAT(lp.fecha_salida, '%Y-%m-%d') AS fecha_salida" : 'NULL AS fecha_salida',
+    lpSchema.hasFechaSalida ? 'CASE WHEN lp.fecha_salida IS NULL THEN 1 ELSE 0 END AS activo' : '1 AS activo'
+  ];
+
+  const lpOrder = lpSchema.hasFechaSalida && lpSchema.hasFechaIngreso
+    ? 'ORDER BY (lp.fecha_salida IS NULL) DESC, lp.fecha_ingreso DESC, lp.id DESC'
+    : 'ORDER BY lp.id DESC';
+
+  const [porcinosRaw] = await pool.execute(
+    `SELECT ${lpSelectCols.join(', ')}
      FROM lote_porcinos lp
      INNER JOIN porcinos p ON lp.porcino_id = p.\`${porcinoPk}\`
      WHERE lp.lote_id = ?
-     ORDER BY (lp.fecha_salida IS NULL) DESC, lp.fecha_ingreso DESC, lp.id DESC`,
+     ${lpOrder}`,
     [loteId]
   );
+
+  const porcinos = porcinosRaw.map((row) => ({
+    ...row,
+    peso_ingreso: row.peso_ingreso !== null && row.peso_ingreso !== undefined
+      ? row.peso_ingreso
+      : (firstWeights.get(Number(row.porcino_id)) ?? row.peso_actual ?? null)
+  }));
 
   return {
     ...enriched,
@@ -193,39 +317,60 @@ async function getLoteById(id) {
 }
 
 async function createLote(datos) {
-  const notesCol = await getLotesNotesCol();
-  const { codigo, nombre, etapa, corral_id, fecha_inicio, notas, observaciones } = datos;
-  const textoNota = notas !== undefined ? notas : observaciones;
+  const s = await getLotesSchema();
+  const rawCode = datos.codigo_lote !== undefined ? datos.codigo_lote : datos.codigo;
+  const nombre = String(datos.nombre || '').trim();
+  const etapa = datos.etapa || 'Levante';
+  const corralId = datos.corral_id ? Number(datos.corral_id) : null;
+  const fechaInicio = datos.fecha_inicio || new Date().toISOString().slice(0, 10);
+  const textoNota = datos.notas !== undefined ? datos.notas : datos.observaciones;
 
-  const cols = ['codigo', 'nombre', 'etapa', 'corral_id', 'fecha_inicio', 'estado'];
-  const vals = [
-    String(codigo).trim(),
-    String(nombre).trim(),
-    etapa || 'Levante',
-    corral_id ? Number(corral_id) : null,
-    fecha_inicio || new Date().toISOString().slice(0, 10),
-    'Activo'
-  ];
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
 
-  if (notesCol) {
-    cols.push(notesCol);
-    vals.push(textoNota ? String(textoNota).trim() : null);
+    let codigoFinal = rawCode !== undefined && rawCode !== null ? String(rawCode).trim() : '';
+    if (!codigoFinal) {
+      codigoFinal = await generateNextCodigoLote(connection, s.codeCol);
+    }
+
+    const cols = ['nombre'];
+    const vals = [nombre];
+
+    if (s.codeCol) { cols.push(s.codeCol); vals.push(codigoFinal); }
+    if (s.hasEtapa) { cols.push('etapa'); vals.push(etapa); }
+    if (s.corralCol) { cols.push(s.corralCol); vals.push(corralId); }
+    if (s.fechaInicioCol) { cols.push(s.fechaInicioCol); vals.push(fechaInicio); }
+    if (s.hasEstado) { cols.push('estado'); vals.push('Activo'); }
+    if (s.notesCol) { cols.push(s.notesCol); vals.push(textoNota ? String(textoNota).trim() : null); }
+
+    const colsSql = cols.map((c) => `\`${c}\``).join(', ');
+    const placeholders = cols.map(() => '?').join(', ');
+
+    const [result] = await connection.execute(
+      `INSERT INTO lotes (${colsSql}) VALUES (${placeholders})`,
+      vals
+    );
+
+    await connection.commit();
+    return await getLoteById(result.insertId);
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') {
+      const dupErr = new Error('El código de lote ya existe. Usa otro código.');
+      dupErr.statusCode = 409;
+      throw dupErr;
+    }
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  const placeholders = cols.map(() => '?').join(', ');
-  const colsSql = cols.map((c) => `\`${c}\``).join(', ');
-
-  const [result] = await pool.execute(
-    `INSERT INTO lotes (${colsSql}) VALUES (${placeholders})`,
-    vals
-  );
-
-  return await getLoteById(result.insertId);
 }
 
 async function updateLote(id, datos) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
-  const notesCol = await getLotesNotesCol();
+  const s = await getLotesSchema();
+  const lpSchema = await getLotePorcinosSchema();
   const loteId = Number(id);
   const connection = await pool.getConnection();
 
@@ -240,35 +385,45 @@ async function updateLote(id, datos) {
     }
 
     const curr = existing[0];
-    const nuevoEstado = datos.estado || curr.estado;
+    const nuevoEstado = datos.estado || (s.hasEstado ? curr.estado : 'Activo');
     const fechaCierre = nuevoEstado === 'Cerrado'
-      ? (datos.fecha_cierre || curr.fecha_cierre || new Date().toISOString().slice(0, 10))
+      ? (datos.fecha_cierre || (s.fechaCierreCol ? curr[s.fechaCierreCol] : null) || new Date().toISOString().slice(0, 10))
       : null;
 
+    const rawCode = datos.codigo_lote !== undefined ? datos.codigo_lote : datos.codigo;
     const textoNota = datos.notas !== undefined ? datos.notas : datos.observaciones;
 
-    const setClauses = [
-      'codigo = ?',
-      'nombre = ?',
-      'etapa = ?',
-      'corral_id = ?',
-      'fecha_inicio = ?',
-      'fecha_cierre = ?',
-      'estado = ?'
-    ];
-    const params = [
-      datos.codigo !== undefined ? String(datos.codigo).trim() : curr.codigo,
-      datos.nombre !== undefined ? String(datos.nombre).trim() : curr.nombre,
-      datos.etapa || curr.etapa,
-      datos.corral_id !== undefined ? (datos.corral_id ? Number(datos.corral_id) : null) : curr.corral_id,
-      datos.fecha_inicio || curr.fecha_inicio,
-      fechaCierre,
-      nuevoEstado
-    ];
+    const setClauses = ['nombre = ?'];
+    const params = [datos.nombre !== undefined ? String(datos.nombre).trim() : curr.nombre];
 
-    if (notesCol) {
-      setClauses.push(`\`${notesCol}\` = ?`);
-      params.push(textoNota !== undefined ? textoNota : curr[notesCol]);
+    if (s.codeCol && rawCode !== undefined) {
+      const trimmedCode = String(rawCode || '').trim();
+      setClauses.push(`\`${s.codeCol}\` = ?`);
+      params.push(trimmedCode || curr[s.codeCol]);
+    }
+    if (s.hasEtapa) {
+      setClauses.push('etapa = ?');
+      params.push(datos.etapa || curr.etapa);
+    }
+    if (s.corralCol) {
+      setClauses.push(`\`${s.corralCol}\` = ?`);
+      params.push(datos.corral_id !== undefined ? (datos.corral_id ? Number(datos.corral_id) : null) : curr[s.corralCol]);
+    }
+    if (s.fechaInicioCol && datos.fecha_inicio !== undefined) {
+      setClauses.push(`\`${s.fechaInicioCol}\` = ?`);
+      params.push(datos.fecha_inicio || curr[s.fechaInicioCol]);
+    }
+    if (s.fechaCierreCol) {
+      setClauses.push(`\`${s.fechaCierreCol}\` = ?`);
+      params.push(fechaCierre);
+    }
+    if (s.hasEstado) {
+      setClauses.push('estado = ?');
+      params.push(nuevoEstado);
+    }
+    if (s.notesCol) {
+      setClauses.push(`\`${s.notesCol}\` = ?`);
+      params.push(textoNota !== undefined ? textoNota : curr[s.notesCol]);
     }
 
     params.push(loteId);
@@ -278,21 +433,35 @@ async function updateLote(id, datos) {
       params
     );
 
-    if (nuevoEstado === 'Cerrado') {
-      await connection.execute(
-        `UPDATE lote_porcinos lp
-         INNER JOIN porcinos p ON lp.porcino_id = p.\`${porcinoPk}\`
-         SET lp.fecha_salida = ?,
-             lp.peso_salida = COALESCE(lp.peso_salida, p.peso)
-         WHERE lp.lote_id = ? AND lp.fecha_salida IS NULL`,
-        [fechaCierre, loteId]
-      );
+    if (nuevoEstado === 'Cerrado' && lpSchema.hasFechaSalida) {
+      if (lpSchema.hasPesoSalida) {
+        await connection.execute(
+          `UPDATE lote_porcinos lp
+           INNER JOIN porcinos p ON lp.porcino_id = p.\`${porcinoPk}\`
+           SET lp.fecha_salida = ?,
+               lp.peso_salida = COALESCE(lp.peso_salida, p.peso)
+           WHERE lp.lote_id = ? AND lp.fecha_salida IS NULL`,
+          [fechaCierre, loteId]
+        );
+      } else {
+        await connection.execute(
+          `UPDATE lote_porcinos
+           SET fecha_salida = ?
+           WHERE lote_id = ? AND fecha_salida IS NULL`,
+          [fechaCierre, loteId]
+        );
+      }
     }
 
     await connection.commit();
     return await getLoteById(loteId);
   } catch (error) {
     await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') {
+      const dupErr = new Error('El código de lote ya existe. Usa otro código.');
+      dupErr.statusCode = 409;
+      throw dupErr;
+    }
     throw error;
   } finally {
     connection.release();
@@ -305,6 +474,9 @@ async function updateLote(id, datos) {
 async function assignPorcinoToLote(loteId, datos) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
   const hasIdCorral = await porcinoHasIdCorral();
+  const s = await getLotesSchema();
+  const lpSchema = await getLotePorcinosSchema();
+
   const targetLoteId = Number(loteId);
   const porcinoId = Number(datos.porcino_id || datos.id_porcino);
   const fechaIngreso = datos.fecha_ingreso || new Date().toISOString().slice(0, 10);
@@ -313,8 +485,11 @@ async function assignPorcinoToLote(loteId, datos) {
   try {
     await connection.beginTransaction();
 
+    const corralSel = s.corralCol ? `\`${s.corralCol}\` AS corral_id` : 'NULL AS corral_id';
+    const estadoSel = s.hasEstado ? 'estado' : "'Activo' AS estado";
+
     const [lotes] = await connection.execute(
-      'SELECT id, corral_id, estado FROM lotes WHERE id = ? LIMIT 1 FOR UPDATE',
+      `SELECT id, ${corralSel}, ${estadoSel} FROM lotes WHERE id = ? LIMIT 1 FOR UPDATE`,
       [targetLoteId]
     );
     if (lotes.length === 0) {
@@ -343,8 +518,9 @@ async function assignPorcinoToLote(loteId, datos) {
       ? Number(datos.peso_ingreso)
       : pesoActualPorcino;
 
+    const activeCond = lpSchema.hasFechaSalida ? 'AND fecha_salida IS NULL' : '';
     const [activos] = await connection.execute(
-      'SELECT id, lote_id FROM lote_porcinos WHERE porcino_id = ? AND fecha_salida IS NULL FOR UPDATE',
+      `SELECT id, lote_id FROM lote_porcinos WHERE porcino_id = ? ${activeCond} FOR UPDATE`,
       [porcinoId]
     );
 
@@ -355,20 +531,36 @@ async function assignPorcinoToLote(loteId, datos) {
     }
 
     let trasladadoDesdeLote = null;
-    if (activos.length > 0) {
+    if (activos.length > 0 && lpSchema.hasFechaSalida) {
       trasladadoDesdeLote = activos[0].lote_id;
-      await connection.execute(
-        `UPDATE lote_porcinos
-         SET fecha_salida = ?, peso_salida = ?
-         WHERE porcino_id = ? AND fecha_salida IS NULL`,
-        [fechaIngreso, pesoActualPorcino, porcinoId]
-      );
+      if (lpSchema.hasPesoSalida) {
+        await connection.execute(
+          `UPDATE lote_porcinos
+           SET fecha_salida = ?, peso_salida = ?
+           WHERE porcino_id = ? AND fecha_salida IS NULL`,
+          [fechaIngreso, pesoActualPorcino, porcinoId]
+        );
+      } else {
+        await connection.execute(
+          `UPDATE lote_porcinos
+           SET fecha_salida = ?
+           WHERE porcino_id = ? AND fecha_salida IS NULL`,
+          [fechaIngreso, porcinoId]
+        );
+      }
     }
 
+    const insertCols = ['lote_id', 'porcino_id'];
+    const insertVals = [targetLoteId, porcinoId];
+    if (lpSchema.hasFechaIngreso) { insertCols.push('fecha_ingreso'); insertVals.push(fechaIngreso); }
+    if (lpSchema.hasPesoIngreso) { insertCols.push('peso_ingreso'); insertVals.push(pesoIngreso); }
+
+    const colsSql = insertCols.map((c) => `\`${c}\``).join(', ');
+    const placeholders = insertCols.map(() => '?').join(', ');
+
     await connection.execute(
-      `INSERT INTO lote_porcinos (lote_id, porcino_id, fecha_ingreso, peso_ingreso)
-       VALUES (?, ?, ?, ?)`,
-      [targetLoteId, porcinoId, fechaIngreso, pesoIngreso]
+      `INSERT INTO lote_porcinos (${colsSql}) VALUES (${placeholders})`,
+      insertVals
     );
 
     if (lotes[0].corral_id && hasIdCorral) {
@@ -393,6 +585,7 @@ async function assignPorcinoToLote(loteId, datos) {
 
 async function removePorcinoFromLote(loteId, porcinoId) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
+  const lpSchema = await getLotePorcinosSchema();
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -404,12 +597,29 @@ async function removePorcinoFromLote(loteId, porcinoId) {
     const pesoSalida = porcinos.length > 0 ? Number(porcinos[0].peso || 0) : null;
     const hoy = new Date().toISOString().slice(0, 10);
 
-    const [res] = await connection.execute(
-      `UPDATE lote_porcinos
-       SET fecha_salida = ?, peso_salida = ?
-       WHERE lote_id = ? AND porcino_id = ? AND fecha_salida IS NULL`,
-      [hoy, pesoSalida, Number(loteId), Number(porcinoId)]
-    );
+    let res;
+    if (lpSchema.hasFechaSalida) {
+      if (lpSchema.hasPesoSalida) {
+        [res] = await connection.execute(
+          `UPDATE lote_porcinos
+           SET fecha_salida = ?, peso_salida = ?
+           WHERE lote_id = ? AND porcino_id = ? AND fecha_salida IS NULL`,
+          [hoy, pesoSalida, Number(loteId), Number(porcinoId)]
+        );
+      } else {
+        [res] = await connection.execute(
+          `UPDATE lote_porcinos
+           SET fecha_salida = ?
+           WHERE lote_id = ? AND porcino_id = ? AND fecha_salida IS NULL`,
+          [hoy, Number(loteId), Number(porcinoId)]
+        );
+      }
+    } else {
+      [res] = await connection.execute(
+        'DELETE FROM lote_porcinos WHERE lote_id = ? AND porcino_id = ?',
+        [Number(loteId), Number(porcinoId)]
+      );
+    }
 
     if (res.affectedRows === 0) {
       const err = new Error('El porcino no tiene una asignación activa en este lote.');
