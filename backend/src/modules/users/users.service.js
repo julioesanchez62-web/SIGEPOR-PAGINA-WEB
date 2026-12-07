@@ -46,7 +46,7 @@ async function createUser(datosOParam, correoArg, contrasenaArg, idRolArg) {
     usuario: usuario || (correo ? correo.split('@')[0] : 'user_' + Date.now()),
     contraseña: hashContrasena,
     idRol: rolDefecto,
-    telefono: telefono || null
+    telefono: (telefono !== undefined && telefono !== null && String(telefono).trim() !== '') ? String(telefono).trim() : 'Sin teléfono'
   });
 
   // Si se registra con rol 3 (Veterinario), sincronizar con la tabla veterinarios

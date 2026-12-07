@@ -17,6 +17,7 @@ export const UsuariosPage = () => {
     nombre: '',
     email: '',
     correo: '',
+    telefono: '',
     contraseña: '',
     idRol: 2
   });
@@ -44,6 +45,7 @@ export const UsuariosPage = () => {
         nombre: u.nombre || '',
         email: u.email || u.correo || '',
         correo: u.email || u.correo || '',
+        telefono: u.telefono || '',
         contraseña: '',
         idRol: Number(u.idRol || 2)
       });
@@ -53,6 +55,7 @@ export const UsuariosPage = () => {
         nombre: '',
         email: '',
         correo: '',
+        telefono: '',
         contraseña: '',
         idRol: 2
       });
@@ -67,6 +70,7 @@ export const UsuariosPage = () => {
         nombre: formData.nombre,
         correo: formData.email,
         email: formData.email,
+        telefono: formData.telefono,
         contraseña: formData.contraseña,
         idRol: Number(formData.idRol)
       };
@@ -310,16 +314,30 @@ export const UsuariosPage = () => {
             />
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Correo Electrónico</label>
-            <input
-              type="email"
-              className="form-control"
-              required
-              placeholder="ejemplo@sigepor.com"
-              value={formData.email}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-            />
+          <div className="form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Correo Electrónico</label>
+              <input
+                type="email"
+                className="form-control"
+                required
+                placeholder="ejemplo@sigepor.com"
+                value={formData.email}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Teléfono</label>
+              <input
+                type="tel"
+                className="form-control"
+                maxLength={20}
+                placeholder="Ej: 3001234567"
+                value={formData.telefono}
+                onChange={(e) => setFormData({ ...formData, telefono: e.target.value })}
+              />
+            </div>
           </div>
 
           <div className="form-grid-2">

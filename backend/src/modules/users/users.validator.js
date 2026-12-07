@@ -148,7 +148,7 @@ function validateCreateUser(req, res, next) {
       usuario: req.body.usuario ? String(req.body.usuario).trim() : undefined,
       contraseña,
       idRol: idRolNumero,
-      telefono: req.body.telefono ? String(req.body.telefono).trim() : null,
+      telefono: (req.body.telefono !== undefined && req.body.telefono !== null && String(req.body.telefono).trim() !== '') ? String(req.body.telefono).trim() : 'Sin teléfono',
       requerirSMS: Boolean(req.body.requerirSMS)
     };
 

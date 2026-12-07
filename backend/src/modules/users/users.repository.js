@@ -37,7 +37,7 @@ function normalizeUserRow(row, includePassword = false) {
     usuario: row.usuario,
     idRol: row.idRol,
     rol_nombre: row.rol_nombre || 'Cliente',
-    telefono: row.telefono || null,
+    telefono: row.telefono ?? '',
     fecha_registro: row.fecha_registro,
     activo: row.activo
   };
@@ -122,10 +122,13 @@ async function createUser(datos) {
     const emailFinal = email || correo;
     const usuarioFinal = usuario || (emailFinal ? emailFinal.split('@')[0] : 'user_' + Date.now());
     const passwordFinal = contraseña || password;
+    const telefonoFinal = (telefono !== undefined && telefono !== null && String(telefono).trim() !== '')
+      ? String(telefono).trim()
+      : 'Sin teléfono';
 
     const [result] = await pool.execute(
       `INSERT INTO usuarios (nombre, email, usuario, \`${passCol}\`, idRol, telefono, fecha_registro, activo) VALUES (?, ?, ?, ?, ?, ?, NOW(), 1)`,
-      [nombre, emailFinal, usuarioFinal, passwordFinal, idRol || 4, telefono || null]
+      [nombre, emailFinal, usuarioFinal, passwordFinal, idRol || 4, telefonoFinal]
     );
 
     if (!result || !result.insertId) {
@@ -148,9 +151,17 @@ async function updateUser(id, datos) {
     const { idCol, passCol } = await getUserSchema();
     const emailFinal = email || correo;
     const passwordFinal = contraseña || password;
-    const telefono_db = telefono !== undefined && telefono !== null && String(telefono).trim() !== ''
-      ? String(telefono).trim()
-      : null;
+    let telefono_db;
+    if (telefono === undefined) {
+      const existing = await getUserById(id);
+      telefono_db = (existing && existing.telefono !== undefined && existing.telefono !== null && String(existing.telefono).trim() !== '')
+        ? String(existing.telefono).trim()
+        : 'Sin teléfono';
+    } else {
+      telefono_db = (telefono !== null && String(telefono).trim() !== '')
+        ? String(telefono).trim()
+        : 'Sin teléfono';
+    }
 
     if (passwordFinal) {
       await pool.execute(
@@ -178,6 +189,11 @@ async function patchUser(id, camposCambiados) {
   try {
     const { idCol, passCol } = await getUserSchema();
     const mapped = { ...camposCambiados };
+    if (mapped.telefono !== undefined) {
+      mapped.telefono = (mapped.telefono !== null && String(mapped.telefono).trim() !== '')
+        ? String(mapped.telefono).trim()
+        : 'Sin teléfono';
+    }
     if (mapped.contraseña !== undefined && passCol !== 'contraseña') {
       mapped[passCol] = mapped.contraseña;
       delete mapped.contraseña;

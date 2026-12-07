@@ -69,10 +69,10 @@ async function createUser(req, res, next) {
       // await client.messages.create({ body: 'Tu código SIGEPOR es: 123456', from: process.env.TWILIO_PHONE, to: telefono });
     }
 
-    // Control de nulos antes de persistir para evitar errores con undefined en MySQL
-    const telefono_db = (telefono !== undefined && telefono !== null && String(telefono).trim() !== '') 
-      ? String(telefono).trim() 
-      : null;
+    // Control de nulos antes de persistir para evitar errores con undefined/null en MySQL (columna NOT NULL)
+    const telefono_db = (telefono !== undefined && telefono !== null && String(telefono).trim() !== '')
+      ? String(telefono).trim()
+      : 'Sin teléfono';
 
     const usuario = await usersService.createUser({
       nombre,
@@ -202,18 +202,22 @@ async function getUserById(req, res, next) {
 async function updateUser(req, res, next) {
   try {
     const { id } = req.params;
-    const { nombre, correo, usuario, contraseña, idRol, telefono } = req.body;
-    
-    // Control de nulos antes de persistir para evitar errores con undefined en MySQL
-    const telefono_db = telefono !== undefined ? (telefono ? String(telefono).trim() : null) : null;
+    const { nombre, correo, email, usuario, contraseña, idRol, telefono } = req.body;
 
-    const usuarioActualizado = await usersService.updateUser(id, { 
-      nombre, 
-      correo, 
-      usuario, 
-      contraseña, 
-      idRol, 
-      telefono: telefono_db 
+    // Control de nulos antes de persistir: si se omite (undefined), conserva el valor en BD;
+    // si llega vacío o null, asigna valor seguro no nulo para evitar HTTP 500 en MySQL/TiDB
+    const telefono_db = telefono === undefined
+      ? undefined
+      : (telefono !== null && String(telefono).trim() !== '' ? String(telefono).trim() : 'Sin teléfono');
+
+    const usuarioActualizado = await usersService.updateUser(id, {
+      nombre,
+      correo: correo || email,
+      email: email || correo,
+      usuario,
+      contraseña,
+      idRol,
+      telefono: telefono_db
     });
     
     return res.status(200).json({
