@@ -41,7 +41,7 @@ async function updatePorcino(id, datos) {
     throw error;
   }
 
-  return await porcinosRepository.updatePorcino(existente.id, datos);
+  return await porcinosRepository.updatePorcino(existente.id_porcino ?? existente.id, datos);
 }
 
 async function deletePorcino(id) {
@@ -52,7 +52,7 @@ async function deletePorcino(id) {
     throw error;
   }
 
-  return await porcinosRepository.deletePorcino(existente.id);
+  return await porcinosRepository.deletePorcino(existente.id_porcino ?? existente.id);
 }
 
 async function getVeterinarios() {

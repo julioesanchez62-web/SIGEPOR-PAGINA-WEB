@@ -33,7 +33,8 @@ async function enrichLotesMetrics(lotes) {
     `SELECT
        lp.lote_id,
        lp.porcino_id,
-       lp.activo,
+       lp.fecha_ingreso,
+       lp.fecha_salida,
        lp.peso_ingreso,
        lp.peso_salida,
        p.peso AS peso_actual,
@@ -63,14 +64,15 @@ async function enrichLotesMetrics(lotes) {
   return lotes.map((lote) => {
     const loteId = Number(lote.id);
     const delLote = miembros.filter((m) => Number(m.lote_id) === loteId);
-    const activos = delLote.filter((m) => Number(m.activo) === 1);
+    const activos = delLote.filter((m) => m.fecha_salida === null || m.fecha_salida === undefined);
 
     let gananciaTotalKg = 0;
     let diasAnimalTotal = 0;
 
     for (const m of delLote) {
+      const esActivo = m.fecha_salida === null || m.fecha_salida === undefined;
       const pesoIni = Number(m.peso_ingreso ?? 0);
-      const pesoFin = Number(Number(m.activo) === 1 ? (m.peso_actual ?? pesoIni) : (m.peso_salida ?? m.peso_actual ?? pesoIni));
+      const pesoFin = Number(esActivo ? (m.peso_actual ?? pesoIni) : (m.peso_salida ?? m.peso_actual ?? pesoIni));
       gananciaTotalKg += Math.max(0, pesoFin - pesoIni);
       diasAnimalTotal += Number(m.dias_en_lote || 1);
     }
@@ -176,11 +178,11 @@ async function getLoteById(id) {
        lp.peso_salida,
        DATE_FORMAT(lp.fecha_ingreso, '%Y-%m-%d') AS fecha_ingreso,
        DATE_FORMAT(lp.fecha_salida, '%Y-%m-%d') AS fecha_salida,
-       lp.activo
+       CASE WHEN lp.fecha_salida IS NULL THEN 1 ELSE 0 END AS activo
      FROM lote_porcinos lp
      INNER JOIN porcinos p ON lp.porcino_id = p.\`${porcinoPk}\`
      WHERE lp.lote_id = ?
-     ORDER BY lp.activo DESC, lp.fecha_ingreso DESC, lp.id DESC`,
+     ORDER BY (lp.fecha_salida IS NULL) DESC, lp.fecha_ingreso DESC, lp.id DESC`,
     [loteId]
   );
 
@@ -280,10 +282,9 @@ async function updateLote(id, datos) {
       await connection.execute(
         `UPDATE lote_porcinos lp
          INNER JOIN porcinos p ON lp.porcino_id = p.\`${porcinoPk}\`
-         SET lp.activo = 0,
-             lp.fecha_salida = COALESCE(lp.fecha_salida, ?),
+         SET lp.fecha_salida = ?,
              lp.peso_salida = COALESCE(lp.peso_salida, p.peso)
-         WHERE lp.lote_id = ? AND lp.activo = 1`,
+         WHERE lp.lote_id = ? AND lp.fecha_salida IS NULL`,
         [fechaCierre, loteId]
       );
     }
@@ -299,7 +300,7 @@ async function updateLote(id, datos) {
 }
 
 /**
- * Asignar/trasladar un porcino a un lote aplicando traslado único de lote activo
+ * Asignar/trasladar un porcino a un lote aplicando traslado único de lote activo (fecha_salida IS NULL)
  */
 async function assignPorcinoToLote(loteId, datos) {
   const { porcinos: porcinoPk } = await getSchemaKeys();
@@ -343,7 +344,7 @@ async function assignPorcinoToLote(loteId, datos) {
       : pesoActualPorcino;
 
     const [activos] = await connection.execute(
-      'SELECT id, lote_id FROM lote_porcinos WHERE porcino_id = ? AND activo = 1 FOR UPDATE',
+      'SELECT id, lote_id FROM lote_porcinos WHERE porcino_id = ? AND fecha_salida IS NULL FOR UPDATE',
       [porcinoId]
     );
 
@@ -358,15 +359,15 @@ async function assignPorcinoToLote(loteId, datos) {
       trasladadoDesdeLote = activos[0].lote_id;
       await connection.execute(
         `UPDATE lote_porcinos
-         SET activo = 0, fecha_salida = ?, peso_salida = ?
-         WHERE porcino_id = ? AND activo = 1`,
+         SET fecha_salida = ?, peso_salida = ?
+         WHERE porcino_id = ? AND fecha_salida IS NULL`,
         [fechaIngreso, pesoActualPorcino, porcinoId]
       );
     }
 
     await connection.execute(
-      `INSERT INTO lote_porcinos (lote_id, porcino_id, fecha_ingreso, peso_ingreso, activo)
-       VALUES (?, ?, ?, ?, 1)`,
+      `INSERT INTO lote_porcinos (lote_id, porcino_id, fecha_ingreso, peso_ingreso)
+       VALUES (?, ?, ?, ?)`,
       [targetLoteId, porcinoId, fechaIngreso, pesoIngreso]
     );
 
@@ -405,8 +406,8 @@ async function removePorcinoFromLote(loteId, porcinoId) {
 
     const [res] = await connection.execute(
       `UPDATE lote_porcinos
-       SET activo = 0, fecha_salida = ?, peso_salida = ?
-       WHERE lote_id = ? AND porcino_id = ? AND activo = 1`,
+       SET fecha_salida = ?, peso_salida = ?
+       WHERE lote_id = ? AND porcino_id = ? AND fecha_salida IS NULL`,
       [hoy, pesoSalida, Number(loteId), Number(porcinoId)]
     );
 

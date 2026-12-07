@@ -7,8 +7,8 @@ import { Modal } from '../components/Modal';
 import { Alert } from '../components/Alert';
 import './produccion.css';
 
-const getPorcinoId = (p) => p?.id_porcino ?? p?.id ?? '';
-const getCorralId = (c) => c?.id_corral ?? c?.id ?? '';
+const getPorcinoId = (p) => p?.id ?? p?.id_porcino ?? '';
+const getCorralId = (c) => c?.id ?? c?.id_corral ?? '';
 
 const ETAPAS = ['Lactancia', 'Precebo', 'Levante', 'Ceba', 'Reproducción'];
 
@@ -418,25 +418,27 @@ export const LotesPage = () => {
                     </td>
                   </tr>
                 ) : (
-                  selectedLote.porcinos.map((m) => (
+                  selectedLote.porcinos.map((m) => {
+                    const esActivo = !m.fecha_salida;
+                    return (
                     <tr key={m.asignacion_id}>
                       <td><strong>{m.identificacion}</strong></td>
                       <td>{m.raza}</td>
                       <td>{m.fecha_ingreso}</td>
                       <td>{m.peso_ingreso !== null ? `${Number(m.peso_ingreso).toFixed(2)} kg` : '—'}</td>
                       <td>
-                        {Number(m.activo) === 1
+                        {esActivo
                           ? `${Number(m.peso_actual || 0).toFixed(2)} kg`
                           : `${Number(m.peso_salida ?? m.peso_actual ?? 0).toFixed(2)} kg`}
                       </td>
                       <td>
-                        <span className={`status-pill ${Number(m.activo) === 1 ? 'activo' : 'inactivo'}`}>
-                          {Number(m.activo) === 1 ? 'Activo en lote' : `Salió (${m.fecha_salida || '-'})`}
+                        <span className={`status-pill ${esActivo ? 'activo' : 'inactivo'}`}>
+                          {esActivo ? 'Activo en lote' : `Salió (${m.fecha_salida || '-'})`}
                         </span>
                       </td>
                       {canManage && (
                         <td style={{ textAlign: 'right' }}>
-                          {Number(m.activo) === 1 && (
+                          {esActivo && (
                             <button
                               className="btn btn-danger btn-sm"
                               onClick={() => handleRemovePorcino(m.id_porcino || m.porcino_id, m.identificacion)}
@@ -447,7 +449,8 @@ export const LotesPage = () => {
                         </td>
                       )}
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>

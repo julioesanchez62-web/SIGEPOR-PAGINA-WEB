@@ -37,7 +37,6 @@ export const AlimentacionPage = () => {
 
   const [insumoForm, setInsumoForm] = useState({
     nombre: '',
-    categoria: 'Alimento',
     unidad_medida: 'kg',
     stock_actual: 0,
     stock_minimo: 50,
@@ -57,25 +56,31 @@ export const AlimentacionPage = () => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [sumRes, insRes, movRes, lotRes, porRes, provRes] = await Promise.all([
-        alimentacionService.getAll().catch(() => []),
-        alimentacionService.getInsumos().catch(() => []),
-        alimentacionService.getMovimientos().catch(() => []),
-        lotesService.getAll().catch(() => []),
-        porcinosService.getAll().catch(() => []),
-        inventarioService.getProveedores().catch(() => [])
+      const [sumRes, insRes, movRes, lotRes, porRes, provRes] = await Promise.allSettled([
+        alimentacionService.getAll(),
+        alimentacionService.getInsumos(),
+        alimentacionService.getMovimientos(),
+        lotesService.getAll(),
+        porcinosService.getAll(),
+        inventarioService.getProveedores()
       ]);
 
-      const insList = Array.isArray(insRes) ? insRes : insRes.data || [];
-      setSuministros(Array.isArray(sumRes) ? sumRes : sumRes.data || []);
+      const unwrap = (r) => (r.status === 'fulfilled' ? (Array.isArray(r.value) ? r.value : r.value?.data || []) : []);
+      const insList = unwrap(insRes);
+      setSuministros(unwrap(sumRes));
       setInsumos(insList);
-      setMovimientos(Array.isArray(movRes) ? movRes : movRes.data || []);
-      setLotes(Array.isArray(lotRes) ? lotRes : lotRes.data || []);
-      setPorcinos(Array.isArray(porRes) ? porRes : porRes.data || []);
-      setProveedores(Array.isArray(provRes) ? provRes : provRes.data || []);
+      setMovimientos(unwrap(movRes));
+      setLotes(unwrap(lotRes));
+      setPorcinos(unwrap(porRes));
+      setProveedores(unwrap(provRes));
 
       if (!suministroForm.id_insumo && insList.length > 0) {
         setSuministroForm((prev) => ({ ...prev, id_insumo: String(insList[0].id) }));
+      }
+
+      const firstErr = [sumRes, insRes, movRes].find((r) => r.status === 'rejected');
+      if (firstErr) {
+        setAlert({ type: 'danger', message: firstErr.reason?.message || 'Error al cargar alimentación e insumos' });
       }
     } catch (err) {
       setAlert({ type: 'danger', message: err.message || 'Error al cargar alimentación e insumos' });
@@ -146,7 +151,6 @@ export const AlimentacionPage = () => {
       setIsInsumoModal(false);
       setInsumoForm({
         nombre: '',
-        categoria: 'Alimento',
         unidad_medida: 'kg',
         stock_actual: 0,
         stock_minimo: 50,
@@ -366,7 +370,6 @@ export const AlimentacionPage = () => {
               <thead>
                 <tr>
                   <th>Insumo</th>
-                  <th>Categoría</th>
                   <th>Stock Actual</th>
                   <th>Stock Mínimo</th>
                   <th>Costo Unitario</th>
@@ -378,7 +381,7 @@ export const AlimentacionPage = () => {
               <tbody>
                 {insumos.length === 0 ? (
                   <tr>
-                    <td colSpan={canManage ? 8 : 7} style={{ textAlign: 'center', padding: '2rem' }}>
+                    <td colSpan={canManage ? 7 : 6} style={{ textAlign: 'center', padding: '2rem' }}>
                       No hay insumos configurados.
                     </td>
                   </tr>
@@ -388,7 +391,6 @@ export const AlimentacionPage = () => {
                     return (
                       <tr key={i.id}>
                         <td><strong>{i.nombre}</strong></td>
-                        <td><span className="prod-badge cyan">{i.categoria}</span></td>
                         <td style={{ fontWeight: 700 }}>
                           {Number(i.stock_actual).toFixed(2)} {i.unidad_medida}
                         </td>
@@ -596,32 +598,17 @@ export const AlimentacionPage = () => {
         title="Registrar Nuevo Insumo"
       >
         <form onSubmit={handleSubmitInsumo}>
-          <div className="form-group">
-            <label className="form-label">Nombre del Insumo</label>
-            <input
-              type="text"
-              className="form-control"
-              required
-              placeholder="Ej: Concentrado Preiniciador"
-              value={insumoForm.nombre}
-              onChange={(e) => setInsumoForm({ ...insumoForm, nombre: e.target.value })}
-            />
-          </div>
-
           <div className="form-grid-2">
             <div className="form-group">
-              <label className="form-label">Categoría</label>
-              <select
+              <label className="form-label">Nombre del Insumo</label>
+              <input
+                type="text"
                 className="form-control"
-                value={insumoForm.categoria}
-                onChange={(e) => setInsumoForm({ ...insumoForm, categoria: e.target.value })}
-              >
-                <option value="Alimento">Alimento</option>
-                <option value="Suplemento">Suplemento</option>
-                <option value="Medicamento">Medicamento</option>
-                <option value="Vacuna">Vacuna</option>
-                <option value="Otro">Otro</option>
-              </select>
+                required
+                placeholder="Ej: Concentrado Preiniciador"
+                value={insumoForm.nombre}
+                onChange={(e) => setInsumoForm({ ...insumoForm, nombre: e.target.value })}
+              />
             </div>
 
             <div className="form-group">

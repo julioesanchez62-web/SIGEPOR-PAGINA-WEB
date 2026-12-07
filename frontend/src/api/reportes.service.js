@@ -21,6 +21,16 @@ export const reportesService = {
     }
   },
 
+  getConsolidado: async () => {
+    const response = await axiosClient.get('/reportes/consolidado');
+    return response.data;
+  },
+
+  exportarPorTipo: async (tipo) => {
+    const response = await axiosClient.get(`/reportes/exportar/${tipo}`);
+    return response.data;
+  },
+
   getTrazabilidad: async (id) => {
     const response = await axiosClient.get(`/reportes/trazabilidad/${id}`);
     return response.data;

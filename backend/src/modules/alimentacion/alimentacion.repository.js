@@ -1,5 +1,36 @@
 const { pool, getSchemaKeys, getTableColumns } = require('../../config/mysql');
 
+let cachedInsumosCols = null;
+async function getInsumosSchema() {
+  if (cachedInsumosCols) return cachedInsumosCols;
+  const cols = (await getTableColumns(pool, 'insumos').catch(() => [])).map((c) => c.COLUMN_NAME);
+  cachedInsumosCols = {
+    hasCategoria: cols.includes('categoria'),
+    unitCol: cols.includes('unidad_medida') ? 'unidad_medida' : cols.includes('unidad') ? 'unidad' : null,
+    hasStockMin: cols.length === 0 || cols.includes('stock_minimo'),
+    hasCostoUnit: cols.length === 0 || cols.includes('costo_unitario'),
+    hasProveedorId: cols.length === 0 || cols.includes('proveedor_id'),
+    hasActivo: cols.includes('activo')
+  };
+  return cachedInsumosCols;
+}
+
+let cachedAlimCols = null;
+async function getAlimentacionSchema() {
+  if (cachedAlimCols) return cachedAlimCols;
+  const cols = (await getTableColumns(pool, 'alimentacion').catch(() => [])).map((c) => c.COLUMN_NAME);
+  cachedAlimCols = {
+    hasIdInsumo: cols.length === 0 || cols.includes('id_insumo'),
+    hasIdLote: cols.length === 0 || cols.includes('id_lote'),
+    hasIdPorcino: cols.length === 0 || cols.includes('id_porcino'),
+    hasIdUsuario: cols.length === 0 || cols.includes('id_usuario'),
+    hasCostoTotal: cols.length === 0 || cols.includes('costo_total'),
+    hasProveedor: cols.length === 0 || cols.includes('proveedor'),
+    hasCorral: cols.length === 0 || cols.includes('corral')
+  };
+  return cachedAlimCols;
+}
+
 let cachedMovCols = null;
 async function getMovimientosSchema() {
   if (cachedMovCols) return cachedMovCols;
@@ -25,7 +56,7 @@ async function getMovimientosSchema() {
       : cols.includes('notas')
         ? 'notas'
         : null;
-  const hasCostoUnit = cols.length === 0 || cols.includes('costo_unitario');
+  const hasCostoUnit = cols.includes('costo_unitario');
 
   cachedMovCols = { dateCol, userCol, refCol, hasCostoUnit };
   return cachedMovCols;
@@ -55,28 +86,36 @@ async function insertMovimiento(connection, { insumoId, tipo, cantidad, costoUni
 }
 
 async function getAllInsumos() {
+  const { hasCategoria, unitCol, hasStockMin, hasCostoUnit, hasProveedorId, hasActivo } = await getInsumosSchema();
+
+  const selectCols = [
+    'i.id',
+    'i.nombre',
+    hasCategoria ? 'i.categoria' : "'Alimento' AS categoria",
+    unitCol ? `i.\`${unitCol}\` AS unidad_medida` : "'kg' AS unidad_medida",
+    'i.stock_actual',
+    hasStockMin ? 'i.stock_minimo' : '0 AS stock_minimo',
+    hasCostoUnit ? 'i.costo_unitario' : '0 AS costo_unitario',
+    hasProveedorId ? 'i.proveedor_id, pr.nombre AS proveedor_nombre' : 'NULL AS proveedor_id, NULL AS proveedor_nombre',
+    hasActivo ? 'i.activo' : '1 AS activo',
+    hasStockMin ? 'CASE WHEN i.stock_actual <= i.stock_minimo THEN 1 ELSE 0 END AS stock_bajo' : '0 AS stock_bajo'
+  ];
+
+  const provJoin = hasProveedorId ? 'LEFT JOIN proveedores pr ON i.proveedor_id = pr.id' : '';
+  const whereActivo = hasActivo ? 'WHERE i.activo = 1' : '';
+
   const [rows] = await pool.execute(
-    `SELECT
-       i.id,
-       i.nombre,
-       i.categoria,
-       i.unidad_medida,
-       i.stock_actual,
-       i.stock_minimo,
-       i.costo_unitario,
-       i.proveedor_id,
-       pr.nombre AS proveedor_nombre,
-       i.activo,
-       CASE WHEN i.stock_actual <= i.stock_minimo THEN 1 ELSE 0 END AS stock_bajo
+    `SELECT ${selectCols.join(', ')}
      FROM insumos i
-     LEFT JOIN proveedores pr ON i.proveedor_id = pr.id
-     WHERE i.activo = 1
+     ${provJoin}
+     ${whereActivo}
      ORDER BY i.nombre ASC`
   );
   return rows;
 }
 
 async function createInsumo(datos) {
+  const { hasCategoria, unitCol, hasStockMin, hasCostoUnit, hasProveedorId, hasActivo } = await getInsumosSchema();
   const { nombre, categoria, unidad_medida, stock_actual, stock_minimo, costo_unitario, proveedor_id, usuario_id } = datos;
   const stockIni = Number(stock_actual || 0);
   const costoIni = Number(costo_unitario || 0);
@@ -85,18 +124,40 @@ async function createInsumo(datos) {
   try {
     await connection.beginTransaction();
 
+    const cols = ['nombre', 'stock_actual'];
+    const vals = [String(nombre).trim(), stockIni];
+
+    if (hasCategoria) {
+      cols.push('categoria');
+      vals.push(categoria || 'Alimento');
+    }
+    if (unitCol) {
+      cols.push(unitCol);
+      vals.push(unidad_medida || 'kg');
+    }
+    if (hasStockMin) {
+      cols.push('stock_minimo');
+      vals.push(Number(stock_minimo ?? 50));
+    }
+    if (hasCostoUnit) {
+      cols.push('costo_unitario');
+      vals.push(costoIni);
+    }
+    if (hasProveedorId) {
+      cols.push('proveedor_id');
+      vals.push(proveedor_id ? Number(proveedor_id) : null);
+    }
+    if (hasActivo) {
+      cols.push('activo');
+      vals.push(1);
+    }
+
+    const colsSql = cols.map((c) => `\`${c}\``).join(', ');
+    const placeholders = cols.map(() => '?').join(', ');
+
     const [res] = await connection.execute(
-      `INSERT INTO insumos (nombre, categoria, unidad_medida, stock_actual, stock_minimo, costo_unitario, proveedor_id, activo)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
-      [
-        String(nombre).trim(),
-        categoria || 'Alimento',
-        unidad_medida || 'kg',
-        stockIni,
-        Number(stock_minimo ?? 50),
-        costoIni,
-        proveedor_id ? Number(proveedor_id) : null
-      ]
+      `INSERT INTO insumos (${colsSql}) VALUES (${placeholders})`,
+      vals
     );
 
     if (stockIni > 0) {
@@ -122,6 +183,7 @@ async function createInsumo(datos) {
 }
 
 async function registrarEntradaStock(insumoId, datos) {
+  const { hasCostoUnit } = await getInsumosSchema();
   const idNum = Number(insumoId);
   const cantidadNum = Number(datos.cantidad);
   const costoUnit = datos.costo_unitario !== undefined && datos.costo_unitario !== null && datos.costo_unitario !== ''
@@ -132,8 +194,9 @@ async function registrarEntradaStock(insumoId, datos) {
   try {
     await connection.beginTransaction();
 
+    const costoSelect = hasCostoUnit ? ', costo_unitario' : '';
     const [rows] = await connection.execute(
-      'SELECT id, nombre, stock_actual, costo_unitario FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE',
+      `SELECT id, nombre, stock_actual${costoSelect} FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE`,
       [idNum]
     );
     if (rows.length === 0) {
@@ -144,13 +207,20 @@ async function registrarEntradaStock(insumoId, datos) {
 
     const costoFinal = costoUnit !== null ? costoUnit : Number(rows[0].costo_unitario || 0);
 
-    await connection.execute(
-      `UPDATE insumos
-       SET stock_actual = stock_actual + ?,
-           costo_unitario = ?
-       WHERE id = ?`,
-      [cantidadNum, costoFinal, idNum]
-    );
+    if (hasCostoUnit) {
+      await connection.execute(
+        `UPDATE insumos
+         SET stock_actual = stock_actual + ?,
+             costo_unitario = ?
+         WHERE id = ?`,
+        [cantidadNum, costoFinal, idNum]
+      );
+    } else {
+      await connection.execute(
+        'UPDATE insumos SET stock_actual = stock_actual + ? WHERE id = ?',
+        [cantidadNum, idNum]
+      );
+    }
 
     await insertMovimiento(connection, {
       insumoId: idNum,
@@ -174,11 +244,13 @@ async function registrarEntradaStock(insumoId, datos) {
 
 async function getMovimientos(insumoId = null) {
   const { usuarios: userPk } = await getSchemaKeys();
+  const { unitCol } = await getInsumosSchema();
   const { dateCol, userCol, refCol, hasCostoUnit } = await getMovimientosSchema();
 
   const whereClause = insumoId ? 'WHERE m.insumo_id = ?' : '';
   const params = insumoId ? [Number(insumoId)] : [];
 
+  const unitSelect = unitCol ? `i.\`${unitCol}\` AS unidad_medida,` : "'kg' AS unidad_medida,";
   const userJoin = userCol ? `LEFT JOIN usuarios u ON m.\`${userCol}\` = u.\`${userPk}\`` : '';
   const userSelect = userCol
     ? `m.\`${userCol}\` AS usuario_id, u.nombre AS usuario_nombre`
@@ -191,7 +263,7 @@ async function getMovimientos(insumoId = null) {
        m.id,
        m.insumo_id,
        i.nombre AS insumo_nombre,
-       i.unidad_medida,
+       ${unitSelect}
        m.tipo,
        m.cantidad,
        ${costoSelect}
@@ -212,30 +284,36 @@ async function getMovimientos(insumoId = null) {
 
 async function getAllSuministros() {
   const { porcinos: porcinoPk, usuarios: userPk } = await getSchemaKeys();
+  const { unitCol } = await getInsumosSchema();
+  const alimSchema = await getAlimentacionSchema();
+
+  const unitSelect = unitCol ? `i.\`${unitCol}\` AS unidad_medida` : "'kg' AS unidad_medida";
+  const selectParts = [
+    'a.id',
+    alimSchema.hasIdInsumo ? `a.id_insumo, i.nombre AS insumo_nombre, ${unitSelect}` : "NULL AS id_insumo, a.tipo_alimento AS insumo_nombre, 'kg' AS unidad_medida",
+    alimSchema.hasIdLote ? 'a.id_lote, l.codigo AS lote_codigo, l.nombre AS lote_nombre' : 'NULL AS id_lote, NULL AS lote_codigo, NULL AS lote_nombre',
+    alimSchema.hasIdPorcino ? 'a.id_porcino, p.identificacion AS porcino_codigo' : 'NULL AS id_porcino, NULL AS porcino_codigo',
+    alimSchema.hasIdUsuario ? 'a.id_usuario, u.nombre AS usuario_nombre' : 'NULL AS id_usuario, NULL AS usuario_nombre',
+    'a.tipo_alimento',
+    'a.cantidad',
+    alimSchema.hasCostoTotal ? 'a.costo_total' : '0 AS costo_total',
+    "DATE_FORMAT(a.fecha_suministro, '%Y-%m-%d') AS fecha_suministro",
+    alimSchema.hasProveedor ? 'a.proveedor' : 'NULL AS proveedor',
+    alimSchema.hasCorral ? 'a.corral' : 'NULL AS corral'
+  ];
+
+  const joins = [
+    alimSchema.hasIdInsumo ? 'LEFT JOIN insumos i ON a.id_insumo = i.id' : '',
+    alimSchema.hasIdLote ? 'LEFT JOIN lotes l ON a.id_lote = l.id' : '',
+    alimSchema.hasIdPorcino ? `LEFT JOIN porcinos p ON a.id_porcino = p.\`${porcinoPk}\`` : '',
+    alimSchema.hasIdUsuario ? `LEFT JOIN usuarios u ON a.id_usuario = u.\`${userPk}\`` : ''
+  ].filter(Boolean).join('\n     ');
+
   const [rows] = await pool.execute(
     `SELECT
-       a.id,
-       a.id_insumo,
-       i.nombre AS insumo_nombre,
-       i.unidad_medida,
-       a.id_lote,
-       l.codigo AS lote_codigo,
-       l.nombre AS lote_nombre,
-       a.id_porcino,
-       p.identificacion AS porcino_codigo,
-       a.id_usuario,
-       u.nombre AS usuario_nombre,
-       a.tipo_alimento,
-       a.cantidad,
-       a.costo_total,
-       DATE_FORMAT(a.fecha_suministro, '%Y-%m-%d') AS fecha_suministro,
-       a.proveedor,
-       a.corral
+       ${selectParts.join(',\n       ')}
      FROM alimentacion a
-     LEFT JOIN insumos i ON a.id_insumo = i.id
-     LEFT JOIN lotes l ON a.id_lote = l.id
-     LEFT JOIN porcinos p ON a.id_porcino = p.\`${porcinoPk}\`
-     LEFT JOIN usuarios u ON a.id_usuario = u.\`${userPk}\`
+     ${joins}
      ORDER BY a.fecha_suministro DESC, a.id DESC`
   );
   return rows;
@@ -246,6 +324,9 @@ async function getAllSuministros() {
  */
 async function createSuministro(datos) {
   const { porcinos: porcinoPk, corrales: corralPk } = await getSchemaKeys();
+  const { hasCostoUnit, hasProveedorId } = await getInsumosSchema();
+  const alimSchema = await getAlimentacionSchema();
+
   const insumoId = datos.id_insumo ? Number(datos.id_insumo) : null;
   const loteId = datos.id_lote ? Number(datos.id_lote) : null;
   const porcinoId = datos.id_porcino ? Number(datos.id_porcino) : null;
@@ -263,11 +344,15 @@ async function createSuministro(datos) {
       throw err;
     }
 
+    const costoSelect = hasCostoUnit ? 'i.costo_unitario' : '0 AS costo_unitario';
+    const provSelect = hasProveedorId ? 'pr.nombre AS proveedor_nombre' : 'NULL AS proveedor_nombre';
+    const provJoin = hasProveedorId ? 'LEFT JOIN proveedores pr ON i.proveedor_id = pr.id' : '';
+
     // Bloqueo pesimista FOR UPDATE para evitar condiciones de carrera sobre el stock
     const [insumos] = await connection.execute(
-      `SELECT i.id, i.nombre, i.stock_actual, i.costo_unitario, pr.nombre AS proveedor_nombre
+      `SELECT i.id, i.nombre, i.stock_actual, ${costoSelect}, ${provSelect}
        FROM insumos i
-       LEFT JOIN proveedores pr ON i.proveedor_id = pr.id
+       ${provJoin}
        WHERE i.id = ?
        LIMIT 1
        FOR UPDATE`,
@@ -332,23 +417,24 @@ async function createSuministro(datos) {
       [cantidad, insumoId]
     );
 
-    // Insertar suministro
+    // Insertar suministro respetando columnas existentes
+    const insertCols = ['tipo_alimento', 'cantidad', 'fecha_suministro'];
+    const insertVals = [insumo.nombre, cantidad, fechaSuministro];
+
+    if (alimSchema.hasIdInsumo) { insertCols.push('id_insumo'); insertVals.push(insumoId); }
+    if (alimSchema.hasIdLote) { insertCols.push('id_lote'); insertVals.push(loteId); }
+    if (alimSchema.hasIdPorcino) { insertCols.push('id_porcino'); insertVals.push(porcinoId); }
+    if (alimSchema.hasIdUsuario) { insertCols.push('id_usuario'); insertVals.push(usuarioId); }
+    if (alimSchema.hasCostoTotal) { insertCols.push('costo_total'); insertVals.push(costoTotal); }
+    if (alimSchema.hasProveedor) { insertCols.push('proveedor'); insertVals.push(proveedorNombre); }
+    if (alimSchema.hasCorral) { insertCols.push('corral'); insertVals.push(corralNombre); }
+
+    const colsSql = insertCols.map((c) => `\`${c}\``).join(', ');
+    const placeholders = insertCols.map(() => '?').join(', ');
+
     const [res] = await connection.execute(
-      `INSERT INTO alimentacion
-       (id_insumo, id_lote, id_porcino, id_usuario, tipo_alimento, cantidad, costo_total, fecha_suministro, proveedor, corral)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        insumoId,
-        loteId,
-        porcinoId,
-        usuarioId,
-        insumo.nombre,
-        cantidad,
-        costoTotal,
-        fechaSuministro,
-        proveedorNombre,
-        corralNombre
-      ]
+      `INSERT INTO alimentacion (${colsSql}) VALUES (${placeholders})`,
+      insertVals
     );
 
     // Registrar movimiento de salida
@@ -376,6 +462,7 @@ async function createSuministro(datos) {
  * Eliminar suministro devolviendo el stock descontado de forma atómica
  */
 async function deleteSuministro(id, usuarioId = null) {
+  const { hasCostoUnit } = await getInsumosSchema();
   const suministroId = Number(id);
   const connection = await pool.getConnection();
 
@@ -396,8 +483,9 @@ async function deleteSuministro(id, usuarioId = null) {
     const cantidad = Number(registro.cantidad || 0);
 
     if (registro.id_insumo && cantidad > 0) {
+      const costoSelect = hasCostoUnit ? ', costo_unitario' : '';
       const [insumos] = await connection.execute(
-        'SELECT id, costo_unitario FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE',
+        `SELECT id${costoSelect} FROM insumos WHERE id = ? LIMIT 1 FOR UPDATE`,
         [registro.id_insumo]
       );
 

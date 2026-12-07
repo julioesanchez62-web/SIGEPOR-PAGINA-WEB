@@ -26,8 +26,20 @@ async function exportarDatos(req, res, next) {
     return res.status(200).json({
       status: 'success',
       tipo,
-      total: datos.length,
+      total: Array.isArray(datos) ? datos.length : 1,
       data: datos
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getConsolidado(req, res, next) {
+  try {
+    const consolidado = await service.getConsolidado();
+    return res.status(200).json({
+      status: 'success',
+      data: consolidado
     });
   } catch (error) {
     next(error);
@@ -37,5 +49,6 @@ async function exportarDatos(req, res, next) {
 module.exports = {
   getAlertas,
   getTrazabilidad,
-  exportarDatos
+  exportarDatos,
+  getConsolidado
 };

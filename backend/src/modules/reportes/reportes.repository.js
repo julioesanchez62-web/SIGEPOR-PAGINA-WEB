@@ -71,19 +71,38 @@ async function getAlertasSistema() {
     ORDER BY e.fecha_probable_parto ASC, e.id DESC
   `);
 
-  // 5. Módulo de Inventario: Alimentos con stock crítico o por agotarse (<= 30.00 kg o sacos)
-  const [inventarioCritico] = await pool.execute(`
-    SELECT
-      id,
-      tipo_alimento,
-      cantidad,
-      DATE_FORMAT(fecha_suministro, '%Y-%m-%d') AS fecha_suministro,
-      proveedor,
-      corral
-    FROM alimentacion
-    WHERE cantidad <= 30.00 OR cantidad IS NULL
-    ORDER BY cantidad ASC, id DESC
-  `);
+  // 5. Módulo de Inventario / Insumos: Stock crítico (insumos + alimentacion)
+  let inventarioCritico = [];
+  try {
+    const [insumosBajos] = await pool.execute(`
+      SELECT
+        id,
+        nombre AS tipo_alimento,
+        stock_actual AS cantidad,
+        stock_minimo,
+        CURDATE() AS fecha_suministro,
+        'Bodega de Insumos' AS proveedor,
+        'Inventario General' AS corral
+      FROM insumos
+      WHERE stock_actual <= stock_minimo
+      ORDER BY stock_actual ASC, id DESC
+    `);
+    inventarioCritico = insumosBajos;
+  } catch {
+    const [alimCritico] = await pool.execute(`
+      SELECT
+        id,
+        tipo_alimento,
+        cantidad,
+        DATE_FORMAT(fecha_suministro, '%Y-%m-%d') AS fecha_suministro,
+        proveedor,
+        corral
+      FROM alimentacion
+      WHERE cantidad <= 30.00 OR cantidad IS NULL
+      ORDER BY cantidad ASC, id DESC
+    `);
+    inventarioCritico = alimCritico;
+  }
 
   return {
     salud: porcinosSalud,

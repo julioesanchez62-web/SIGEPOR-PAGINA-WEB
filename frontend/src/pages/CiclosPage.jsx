@@ -71,14 +71,13 @@ export const CiclosPage = () => {
 
       if (porcinosRes.status === 'fulfilled') {
         const allPorcinos = Array.isArray(porcinosRes.value) ? porcinosRes.value : porcinosRes.value?.data || [];
-        const fList = allPorcinos.filter((p) => !p.genero || p.genero.toLowerCase() === 'hembra');
-        const mList = allPorcinos.filter((p) => p.genero?.toLowerCase() === 'macho');
-        setHembras(fList.length > 0 ? fList : allPorcinos);
+        const fList = allPorcinos.filter((p) => String(p.genero || '').trim().toLowerCase() === 'hembra');
+        const mList = allPorcinos.filter((p) => String(p.genero || '').trim().toLowerCase() === 'macho');
+        setHembras(fList);
         setMachos(mList);
 
-        if (!createForm.porcino_id && (fList.length > 0 || allPorcinos.length > 0)) {
-          const firstHembra = fList[0] || allPorcinos[0];
-          setCreateForm((prev) => ({ ...prev, porcino_id: String(getPorcinoId(firstHembra)) }));
+        if (!createForm.porcino_id && fList.length > 0) {
+          setCreateForm((prev) => ({ ...prev, porcino_id: String(getPorcinoId(fList[0])) }));
         }
       }
 
@@ -452,12 +451,14 @@ export const CiclosPage = () => {
                 value={createForm.porcino_id}
                 onChange={(e) => setCreateForm({ ...createForm, porcino_id: e.target.value })}
               >
-                <option value="">Seleccione cerda...</option>
+                <option value="">
+                  {hembras.length === 0 ? 'No hay cerdas (Hembra) registradas...' : 'Seleccione cerda (Hembra)...'}
+                </option>
                 {hembras.map((p) => {
                   const pid = getPorcinoId(p);
                   return (
                     <option key={pid} value={pid}>
-                      {p.identificacion} · {p.raza}
+                      {p.identificacion} · {p.raza} ({p.genero})
                     </option>
                   );
                 })}

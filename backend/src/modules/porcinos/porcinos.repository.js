@@ -84,6 +84,7 @@ async function createPorcino(datos) {
     const vetId = id_veterinario || veterinario_id;
     const corrId = id_corral || corral_id;
     const fecha_registro = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const identificacionTexto = String(identificacion || '').trim();
 
     const [resultado] = await pool.execute(`
       INSERT INTO porcinos
@@ -92,12 +93,12 @@ async function createPorcino(datos) {
     `, [
       vetId ? Number(vetId) : null,
       corrId ? Number(corrId) : null,
-      identificacion,
-      raza,
+      identificacionTexto,
+      String(raza || '').trim(),
       parseFloat(peso),
-      estado_salud,
-      fecha_nacimiento,
-      genero,
+      String(estado_salud || 'Saludable').trim(),
+      String(fecha_nacimiento).slice(0, 10),
+      String(genero || 'Macho').trim(),
       fecha_registro
     ]);
 
@@ -117,6 +118,10 @@ async function updatePorcino(id, datos) {
     const { veterinario_id, id_veterinario, id_corral, corral_id, identificacion, raza, peso, estado_salud, fecha_nacimiento, genero } = datos;
     const vetId = id_veterinario || veterinario_id;
     const corrId = id_corral || corral_id;
+    const identificacionTexto = String(identificacion || '').trim();
+    const isNumericId = /^\d+$/.test(String(id).trim());
+    const whereClause = isNumericId ? `\`${porcinoPk}\` = ?` : 'identificacion = ?';
+    const whereParam = isNumericId ? Number(id) : String(id).trim();
 
     await pool.execute(`
       UPDATE porcinos
@@ -129,21 +134,20 @@ async function updatePorcino(id, datos) {
         estado_salud = ?,
         fecha_nacimiento = ?,
         genero = ?
-      WHERE \`${porcinoPk}\` = ? OR identificacion = ?
+      WHERE ${whereClause}
     `, [
       vetId ? Number(vetId) : null,
       corrId ? Number(corrId) : null,
-      identificacion,
-      raza,
+      identificacionTexto,
+      String(raza || '').trim(),
       parseFloat(peso),
-      estado_salud,
-      fecha_nacimiento,
-      genero,
-      id,
-      id
+      String(estado_salud || 'Saludable').trim(),
+      String(fecha_nacimiento).slice(0, 10),
+      String(genero || 'Macho').trim(),
+      whereParam
     ]);
 
-    return await getPorcinoByIdOrIdentificacion(id);
+    return await getPorcinoByIdOrIdentificacion(whereParam);
   } catch (error) {
     console.error('❌ Error en updatePorcino:', error.message);
     throw error;
@@ -156,10 +160,10 @@ async function updatePorcino(id, datos) {
 async function deletePorcino(id) {
   try {
     const { porcinos: porcinoPk } = await getSchemaKeys();
-    const isNum = Number.isInteger(Number(id)) && String(id).trim() !== '' && !isNaN(id);
+    const isNum = /^\d+$/.test(String(id).trim());
     const [result] = isNum
-      ? await pool.execute(`DELETE FROM porcinos WHERE \`${porcinoPk}\` = ? OR identificacion = ?`, [Number(id), String(id)])
-      : await pool.execute('DELETE FROM porcinos WHERE identificacion = ?', [String(id)]);
+      ? await pool.execute(`DELETE FROM porcinos WHERE \`${porcinoPk}\` = ?`, [Number(id)])
+      : await pool.execute('DELETE FROM porcinos WHERE identificacion = ?', [String(id).trim()]);
     return result.affectedRows > 0;
   } catch (error) {
     console.error('❌ Error en deletePorcino:', error.message);

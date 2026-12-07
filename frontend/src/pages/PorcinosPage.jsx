@@ -53,6 +53,33 @@ export const PorcinosPage = () => {
     loadData();
   }, []);
 
+  const getNextIdentificacion = (lista) => {
+    if (!Array.isArray(lista) || lista.length === 0) return 'POR-0001';
+    let bestPrefix = 'POR-';
+    let bestWidth = 4;
+    let maxNum = 0;
+    const ultimo = lista[0]?.identificacion ? String(lista[0].identificacion).trim() : '';
+    const ultimoMatch = ultimo.match(/^(.*?)(\d+)$/);
+    if (ultimoMatch) {
+      bestPrefix = ultimoMatch[1] || 'POR-';
+      bestWidth = ultimoMatch[2].length;
+    }
+    for (const item of lista) {
+      const code = String(item?.identificacion || '').trim();
+      const match = code.match(/^(.*?)(\d+)$/);
+      if (match) {
+        const prefix = match[1] || 'POR-';
+        const num = parseInt(match[2], 10);
+        if (prefix.toUpperCase() === bestPrefix.toUpperCase() && num > maxNum) {
+          maxNum = num;
+          bestWidth = Math.max(bestWidth, match[2].length);
+        }
+      }
+    }
+    if (maxNum === 0) return 'POR-0001';
+    return `${bestPrefix}${String(maxNum + 1).padStart(bestWidth, '0')}`;
+  };
+
   const handleOpenModal = (porcino = null) => {
     if (porcino) {
       setEditingId(porcino.id_porcino || porcino.id);
@@ -69,7 +96,7 @@ export const PorcinosPage = () => {
     } else {
       setEditingId(null);
       setFormData({
-        identificacion: `POR-${Math.floor(1000 + Math.random() * 9000)}`,
+        identificacion: getNextIdentificacion(porcinos),
         raza: 'Landrace',
         peso: '',
         estado_salud: 'Saludable',
@@ -87,6 +114,8 @@ export const PorcinosPage = () => {
     try {
       const payload = {
         ...formData,
+        identificacion: String(formData.identificacion || '').trim(),
+        peso: Number(formData.peso),
         id_corral: formData.id_corral ? parseInt(formData.id_corral, 10) : null,
         veterinario_id: formData.veterinario_id ? parseInt(formData.veterinario_id, 10) : null
       };

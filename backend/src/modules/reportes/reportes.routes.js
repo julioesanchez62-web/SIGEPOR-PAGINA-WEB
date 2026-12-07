@@ -7,6 +7,7 @@ router.use(verifyToken);
 
 router.get('/', controller.getAlertas);
 router.get('/alertas', controller.getAlertas);
+router.get('/consolidado', requireRole(['Administrador', 'Veterinario', 'Empleado']), controller.getConsolidado);
 router.get('/trazabilidad/:id', controller.getTrazabilidad);
 router.get('/exportar/:tipo', requireRole(['Administrador', 'Veterinario', 'Empleado']), controller.exportarDatos);
 
