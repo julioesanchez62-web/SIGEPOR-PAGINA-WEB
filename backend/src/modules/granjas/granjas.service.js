@@ -10,6 +10,7 @@ const {
 const { sendSubscriptionReminderEmail } = require('../../utils/mailer');
 
 const MILESTONES_RECORDATORIO = [7, 3, 1, 0, -1];
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'sigeporsoporte@gmail.com';
 
 function enrichGranjaRow(row, hoyBogota = getBogotaTodayStr()) {
   if (!row) return null;
@@ -262,6 +263,7 @@ async function getMiSuscripcion(granjaId) {
 
   return {
     hoy_bogota: hoyBogota,
+    contacto_soporte: SUPPORT_EMAIL,
     granja: {
       id: enriquecida.id,
       nombre: enriquecida.nombre,

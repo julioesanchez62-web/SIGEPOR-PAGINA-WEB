@@ -5,6 +5,8 @@
 
 const nodemailer = require('nodemailer');
 
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'sigeporsoporte@gmail.com';
+
 let transporter = null;
 
 /**
@@ -77,7 +79,7 @@ async function sendWelcomeEmail({ email, nombre, origen = 'formulario' }) {
           <hr style="border: none; border-top: 1px solid rgba(255, 255, 255, 0.1); margin: 35px 0 20px 0;">
 
           <p style="color: #64748b; font-size: 12px; margin: 0;">
-            © 2026 OptiPig / SIGEPOR - Sistema Integral de Gestión Porcina. Si no solicitaste esta cuenta, por favor contáctanos de inmediato.
+            © 2026 OptiPig / SIGEPOR - Sistema Integral de Gestión Porcina. Si no solicitaste esta cuenta o necesitas ayuda, escríbenos a <a href="mailto:${SUPPORT_EMAIL}" style="color: #38bdf8;">${SUPPORT_EMAIL}</a>.
           </p>
         </div>
       </div>
@@ -88,7 +90,7 @@ async function sendWelcomeEmail({ email, nombre, origen = 'formulario' }) {
       return { simulated: true, email };
     }
 
-    const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@sigepor.com';
+    const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || SUPPORT_EMAIL;
 
     const info = await mailClient.sendMail({
       from: `"OptiPig SIGEPOR 2026" <${senderEmail}>`,
@@ -128,8 +130,8 @@ async function sendSubscriptionReminderEmail({ email, nombreGranja, diasRestante
         : `Tu suscripción vence en ${dias} día(s)`;
 
     const bodyMessage = esVencida
-      ? `El acceso de escritura de <strong>${nombreGranja}</strong> se encuentra en modo solo lectura desde el <strong>${fechaFin || ''}</strong>. Conservas el 100% de tus datos y puedes exportarlos o renovar tu plan con el administrador.`
-      : `La suscripción de <strong>${nombreGranja}</strong> tiene fecha límite el <strong>${fechaFin || ''}</strong>. Renueva antes del vencimiento para evitar la restricción a modo solo lectura.`;
+      ? `El acceso de escritura de <strong>${nombreGranja}</strong> se encuentra en modo solo lectura desde el <strong>${fechaFin || ''}</strong>. Conservas el 100% de tus datos y puedes exportarlos o renovar tu plan escribiendo a <a href="mailto:${SUPPORT_EMAIL}" style="color: #38bdf8;">${SUPPORT_EMAIL}</a>.`
+      : `La suscripción de <strong>${nombreGranja}</strong> tiene fecha límite el <strong>${fechaFin || ''}</strong>. Renueva antes del vencimiento para evitar la restricción a modo solo lectura. Para renovaciones o soporte de pagos escribe a <a href="mailto:${SUPPORT_EMAIL}" style="color: #38bdf8;">${SUPPORT_EMAIL}</a>.`;
 
     const htmlContent = `
       <div style="background-color: #0b0f19; color: #f8fafc; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 32px 16px;">
@@ -137,7 +139,7 @@ async function sendSubscriptionReminderEmail({ email, nombreGranja, diasRestante
           <h2 style="margin: 0 0 12px 0; color: ${esVencida ? '#f87171' : '#fbbf24'};">${headline}</h2>
           <p style="color: #cbd5e1; font-size: 15px; line-height: 1.6;">${bodyMessage}</p>
           <p style="color: #94a3b8; font-size: 13px; margin-top: 20px;">
-            SIGEPOR — Gestión Porcina Multi-Granja
+            SIGEPOR — Gestión Porcina Multi-Granja · Soporte y Pagos: <a href="mailto:${SUPPORT_EMAIL}" style="color: #38bdf8;">${SUPPORT_EMAIL}</a>
           </p>
         </div>
       </div>
@@ -148,7 +150,7 @@ async function sendSubscriptionReminderEmail({ email, nombreGranja, diasRestante
       return { simulated: true, email };
     }
 
-    const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@sigepor.com';
+    const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || SUPPORT_EMAIL;
     const info = await mailClient.sendMail({
       from: `"SIGEPOR Suscripciones" <${senderEmail}>`,
       to: email,

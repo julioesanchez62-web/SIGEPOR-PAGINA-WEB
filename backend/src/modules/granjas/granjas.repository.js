@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const { pool, getSchemaKeys, getTableColumns } = require('../../config/mysql');
+const { pool, getSchemaKeys, getTableColumns, ensureMultiTenantSchema } = require('../../config/mysql');
 
 let cachedUserCols = null;
 async function getUsuariosColumnsInfo() {
@@ -19,6 +19,7 @@ async function getUsuariosColumnsInfo() {
 }
 
 async function getPlanes(soloActivos = false) {
+  await ensureMultiTenantSchema();
   const where = soloActivos ? 'WHERE activo = 1' : '';
   const [rows] = await pool.execute(
     `SELECT id, codigo, nombre, duracion_dias, duracion_meses, precio, activo, created_at
@@ -74,6 +75,7 @@ async function updatePlan(id, datos) {
 }
 
 async function getAllGranjasRaw() {
+  await ensureMultiTenantSchema();
   const [rows] = await pool.execute(
     `SELECT
        g.id,
@@ -117,6 +119,7 @@ async function getAllGranjasRaw() {
 }
 
 async function getGranjaByIdRaw(id) {
+  await ensureMultiTenantSchema();
   const [rows] = await pool.execute(
     `SELECT
        g.id,
@@ -150,6 +153,7 @@ async function getGranjaByIdRaw(id) {
 }
 
 async function createGranjaConAdmin({ granja, admin, plan, periodoInicial }) {
+  await ensureMultiTenantSchema();
   const { cols, idCol, passCol } = await getUsuariosColumnsInfo();
   const connection = await pool.getConnection();
 
@@ -280,6 +284,7 @@ async function updateGranja(id, datos) {
 }
 
 async function activarORenovarPlanTx({ granjaId, plan, computePeriodo, monto, metodoPago, referencia, notas, registradoPor }) {
+  await ensureMultiTenantSchema();
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -358,6 +363,7 @@ async function activarORenovarPlanTx({ granjaId, plan, computePeriodo, monto, me
 }
 
 async function extenderSuscripcionTx({ granjaId, computeExtension, notas }) {
+  await ensureMultiTenantSchema();
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -402,6 +408,7 @@ async function extenderSuscripcionTx({ granjaId, computeExtension, notas }) {
 }
 
 async function suspenderGranjaTx(granjaId, notas = null) {
+  await ensureMultiTenantSchema();
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -432,6 +439,7 @@ async function suspenderGranjaTx(granjaId, notas = null) {
 }
 
 async function reanudarGranjaTx(granjaId, resolveEstadoFn) {
+  await ensureMultiTenantSchema();
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -472,6 +480,7 @@ async function reanudarGranjaTx(granjaId, resolveEstadoFn) {
 }
 
 async function getPagos({ granjaId = null, limit = 100 } = {}) {
+  await ensureMultiTenantSchema();
   const { idCol } = await getUsuariosColumnsInfo();
   const where = granjaId ? 'WHERE pg.granja_id = ?' : '';
   const params = granjaId ? [Number(granjaId)] : [];
@@ -507,6 +516,7 @@ async function getPagos({ granjaId = null, limit = 100 } = {}) {
 }
 
 async function getIngresosResumen() {
+  await ensureMultiTenantSchema();
   const [rows] = await pool.execute(
     `SELECT
        COALESCE(SUM(monto), 0) AS total_ingresos,

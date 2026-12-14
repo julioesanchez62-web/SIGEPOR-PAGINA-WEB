@@ -242,7 +242,12 @@ export const LoginPage = () => {
 
       {/* Pie de página */}
       <footer className="footer">
-        <p>&copy; 2026 SIGEPOR - Todos los derechos reservados</p>
+        <p>
+          &copy; 2026 SIGEPOR - Todos los derechos reservados · Soporte oficial:{' '}
+          <a href="mailto:sigeporsoporte@gmail.com" style={{ color: 'inherit', textDecoration: 'underline' }}>
+            sigeporsoporte@gmail.com
+          </a>
+        </p>
       </footer>
 
       {/* Modal Emergente de Inicio de Sesión */}

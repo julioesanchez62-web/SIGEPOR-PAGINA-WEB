@@ -36,7 +36,8 @@ export function SuscripcionBanner() {
 
   if (!isAuthenticated || !info?.suscripcion) return null;
 
-  const { granja, suscripcion } = info;
+  const { granja, suscripcion, contacto_soporte: contactoSoporte } = info;
+  const supportEmail = contactoSoporte || 'sigeporsoporte@gmail.com';
   const estado = suscripcion.estado;
   const dias = suscripcion.dias_restantes;
   const isAdmin = hasRole([ROLES.ADMIN]);
@@ -61,22 +62,22 @@ export function SuscripcionBanner() {
   if (estado === 'suspendida') {
     variant = 'susc-banner--danger';
     titulo = `Granja suspendida (${granja?.nombre || 'Tu granja'}) — Modo solo lectura`;
-    detalle = 'Puedes consultar tu información y descargar un respaldo completo en JSON, pero no crear, editar ni eliminar registros hasta reactivar la cuenta.';
+    detalle = `Puedes consultar tu información y descargar un respaldo completo en JSON, pero no crear, editar ni eliminar registros hasta reactivar la cuenta. Soporte y pagos: ${supportEmail}.`;
   } else if (estado === 'vencida') {
     variant = 'susc-banner--danger';
     titulo = `Tu suscripción venció el ${suscripcion.fecha_fin || ''} — Modo solo lectura`;
-    detalle = 'Conservas el 100% de tus datos. Puedes consultar y exportar un respaldo mientras gestionas la renovación con el administrador de la plataforma.';
+    detalle = `Conservas el 100% de tus datos. Puedes consultar y exportar un respaldo mientras gestionas la renovación escribiendo a ${supportEmail}.`;
   } else if (estado === 'demo') {
     const porVencer = dias !== null && dias <= 7;
     variant = porVencer ? 'susc-banner--warning' : 'susc-banner--info';
     titulo = porVencer
       ? `Periodo Demo por vencer (${dias === 0 ? 'vence hoy' : `${dias} día(s) restantes`})`
       : `Periodo Demo activo — ${dias ?? 30} día(s) restantes`;
-    detalle = `Tu prueba gratuita en ${granja?.nombre || 'esta granja'} es válida hasta el ${suscripcion.fecha_fin}.`;
+    detalle = `Tu prueba gratuita en ${granja?.nombre || 'esta granja'} es válida hasta el ${suscripcion.fecha_fin}. Para activar un plan escribe a ${supportEmail}.`;
   } else if (estado === 'activa' && dias !== null && dias <= 7) {
     variant = 'susc-banner--warning';
     titulo = `Tu suscripción vence ${dias === 0 ? 'hoy' : `en ${dias} día(s)`} (${suscripcion.fecha_fin})`;
-    detalle = 'Renueva a tiempo para mantener el acceso completo sin pasar a modo solo lectura.';
+    detalle = `Renueva a tiempo escribiendo a ${supportEmail} para mantener el acceso completo sin pasar a modo solo lectura.`;
   }
 
   const handleExport = async () => {

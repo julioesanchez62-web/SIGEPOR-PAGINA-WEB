@@ -25,6 +25,7 @@ const TENANT_TABLES = [
   'vacunacion',
   'enfermedades',
   'eventos_reproductivos',
+  'reproduccion',
   'alimentacion',
   'logs_actividad',
   'lotes',
@@ -32,8 +33,63 @@ const TENANT_TABLES = [
   'pesajes',
   'ciclos_reproductivos',
   'insumos',
-  'movimientos_insumos'
+  'movimientos_insumos',
+  'desparasitacion'
 ];
+
+const MULTITENANT_CORE_COLUMNS = {
+  granjas: [
+    ['nombre', "VARCHAR(150) NOT NULL DEFAULT ''"],
+    ['nit', 'VARCHAR(50) DEFAULT NULL'],
+    ['ciudad', 'VARCHAR(100) DEFAULT NULL'],
+    ['telefono', 'VARCHAR(30) DEFAULT NULL'],
+    ['email_contacto', 'VARCHAR(150) DEFAULT NULL'],
+    ['propietario_nombre', 'VARCHAR(150) DEFAULT NULL'],
+    ['activa', 'TINYINT(1) NOT NULL DEFAULT 1'],
+    ['created_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP']
+  ],
+  planes: [
+    ['codigo', "VARCHAR(30) NOT NULL DEFAULT ''"],
+    ['nombre', "VARCHAR(100) NOT NULL DEFAULT ''"],
+    ['duracion_dias', 'INT DEFAULT NULL'],
+    ['duracion_meses', 'INT DEFAULT NULL'],
+    ['precio', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+    ['activo', 'TINYINT(1) NOT NULL DEFAULT 1'],
+    ['created_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP']
+  ],
+  suscripciones: [
+    ['granja_id', 'INT NOT NULL DEFAULT 1'],
+    ['plan_id', 'INT NOT NULL DEFAULT 1'],
+    ['estado', "ENUM('demo', 'activa', 'vencida', 'suspendida') NOT NULL DEFAULT 'demo'"],
+    ['fecha_inicio', 'DATE DEFAULT NULL'],
+    ['fecha_fin', 'DATE DEFAULT NULL'],
+    ['notas', 'TEXT DEFAULT NULL'],
+    ['updated_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'],
+    ['created_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP']
+  ],
+  pagos_suscripcion: [
+    ['granja_id', 'INT NOT NULL DEFAULT 1'],
+    ['suscripcion_id', 'INT DEFAULT NULL'],
+    ['plan_id', 'INT NOT NULL DEFAULT 1'],
+    ['monto', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+    ['metodo_pago', "VARCHAR(50) NOT NULL DEFAULT 'Transferencia'"],
+    ['referencia', 'VARCHAR(120) DEFAULT NULL'],
+    ['fecha_pago', 'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP'],
+    ['periodo_inicio', 'DATE DEFAULT NULL'],
+    ['periodo_fin', 'DATE DEFAULT NULL'],
+    ['registrado_por', 'INT DEFAULT NULL'],
+    ['notas', 'VARCHAR(255) DEFAULT NULL']
+  ],
+  suscripcion_avisos: [
+    ['granja_id', 'INT NOT NULL DEFAULT 1'],
+    ['suscripcion_id', 'INT NOT NULL DEFAULT 1'],
+    ['dias_aviso', 'INT NOT NULL DEFAULT 0'],
+    ['fecha_objetivo', 'DATE DEFAULT NULL'],
+    ['email_destino', "VARCHAR(150) NOT NULL DEFAULT ''"],
+    ['simulado', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ['enviado_en', 'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP']
+  ]
+};
 
 const COMPOSITE_UNIQUES = [
   { table: 'porcinos', candidates: ['identificacion'], newIndex: 'uk_porcinos_granja_ident' },
@@ -222,6 +278,22 @@ async function runMigration() {
 
     for (const stmt of ddlStatements) {
       await execOrPlan(connection, args.soloRevisar, stmt.label, stmt.sql);
+    }
+
+    // 1.1 Verificar y agregar columnas faltantes en tablas multi-tenant existentes
+    for (const [tableName, expectedCols] of Object.entries(MULTITENANT_CORE_COLUMNS)) {
+      if (!(await tableExists(connection, tableName))) continue;
+      const existingCols = (await getColumnsInfo(connection, tableName)).map((c) => c.COLUMN_NAME.toLowerCase());
+      for (const [colName, colDef] of expectedCols) {
+        if (!existingCols.includes(colName.toLowerCase())) {
+          await execOrPlan(
+            connection,
+            args.soloRevisar,
+            `Agregar columna faltante '${tableName}.${colName}'`,
+            `ALTER TABLE \`${tableName}\` ADD COLUMN \`${colName}\` ${colDef}`
+          );
+        }
+      }
     }
 
     // 2. Planes iniciales y Granja Principal

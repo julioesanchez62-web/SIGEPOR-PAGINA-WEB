@@ -3,7 +3,7 @@ import './WhatsappSupportButton.css';
 
 const WHATSAPP_NUMBER = '573227112827';
 const WHATSAPP_DISPLAY_NUMBER = '+57 322 711 2827';
-const SUPPORT_EMAIL = 'soporte.sigepor@granja.com';
+const SUPPORT_EMAIL = 'sigeporsoporte@gmail.com';
 const SUPPORT_MESSAGE =
   'Hola bienvenido a Sigepor cuentanos tu inconveniente y trabajeremos lo mas pronto para solucionarlo.';
 

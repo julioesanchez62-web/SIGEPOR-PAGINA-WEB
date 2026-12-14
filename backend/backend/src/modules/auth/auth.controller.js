@@ -129,7 +129,7 @@ async function recuperarPassword(req, res) {
        *   }
        * });
        * await transporter.sendMail({
-       *   from: '"Soporte SIGEPOR" <soporte@sigepor.com>',
+       *   from: '"Soporte SIGEPOR" <sigeporsoporte@gmail.com>',
        *   to: correoLimpio,
        *   subject: 'Recuperación de Contraseña - SIGEPOR 2026',
        *   html: `

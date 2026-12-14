@@ -89,7 +89,7 @@ async function sendWelcomeEmail({ email, nombre, origen = 'formulario' }) {
       return { simulated: true, email };
     }
 
-    const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@sigepor.com';
+    const senderEmail = process.env.SMTP_FROM || process.env.SMTP_USER || 'sigeporsoporte@gmail.com';
 
     const info = await mailClient.sendMail({
       from: `"OptiPig SIGEPOR 2026" <${senderEmail}>`,

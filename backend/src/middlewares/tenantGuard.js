@@ -1,10 +1,11 @@
-const { pool } = require('../config/mysql');
+const { pool, ensureMultiTenantSchema } = require('../config/mysql');
 const { runWithTenant } = require('../config/tenant');
 const { calcularEstado, getBogotaTodayStr } = require('../utils/suscripcion.utils');
 
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 async function defaultGetSuscripcionPorGranja(granjaId) {
+  await ensureMultiTenantSchema();
   const [rows] = await pool.execute(
     `SELECT s.id, s.granja_id, s.plan_id, s.estado, s.fecha_inicio, s.fecha_fin, g.activa AS granja_activa
      FROM suscripciones s
@@ -60,18 +61,20 @@ function createTenantGuard({
         return res.status(402).json({
           status: 'fail',
           estado_suscripcion: 'suspendida',
-          message: 'Tu granja se encuentra suspendida. Solo tienes acceso de lectura hasta reactivar la suscripción.'
+          contacto_soporte: 'sigeporsoporte@gmail.com',
+          message: 'Tu granja se encuentra suspendida. Solo tienes acceso de lectura hasta reactivar la suscripción (soporte: sigeporsoporte@gmail.com).'
         });
       }
 
       const estadoEfectivo = calcularEstado(suscripcion, getHoyBogota());
       if (estadoEfectivo === 'vencida' || estadoEfectivo === 'suspendida') {
         const msg = estadoEfectivo === 'suspendida'
-          ? 'Tu granja se encuentra suspendida. Contacta al administrador de plataforma para reactivarla.'
-          : 'Tu suscripción ha vencido. Solo tienes acceso de lectura y exportación hasta renovar tu plan.';
+          ? 'Tu granja se encuentra suspendida. Contacta a sigeporsoporte@gmail.com para reactivarla.'
+          : 'Tu suscripción ha vencido. Solo tienes acceso de lectura y exportación hasta renovar tu plan en sigeporsoporte@gmail.com.';
         return res.status(402).json({
           status: 'fail',
           estado_suscripcion: estadoEfectivo,
+          contacto_soporte: 'sigeporsoporte@gmail.com',
           message: msg
         });
       }
